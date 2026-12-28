@@ -314,6 +314,8 @@
     coreRadius: 56,
     tokens: [],
     threats: [],
+    blockers: [],
+    blockerCooldown: 0,
     particles: [],
     shockwaves: [],
     floatingTexts: [],
@@ -627,12 +629,23 @@
     audio.key();
   }
 
+  function initBlockers() {
+    state.blockers = [
+      { x: 380, y: 150, w: 96, h: 18, vx: 130, vy: 0, minX: 290, maxX: 900, color: COLORS.magenta, label: 'FW-H1' },
+      { x: 760, y: 420, w: 96, h: 18, vx: -175, vy: 0, minX: 290, maxX: 900, color: COLORS.amber, label: 'FW-H2' },
+      { x: 340, y: 210, w: 18, h: 86, vx: 0, vy: 115, minY: 110, maxY: 385, color: COLORS.danger, label: 'V1' },
+      { x: 922, y: 260, w: 18, h: 86, vx: 0, vy: -155, minY: 110, maxY: 385, color: COLORS.cyan, label: 'V2' },
+    ];
+  }
+
   function launchLevel2() {
     audio.unlock();
     state.mode = 'PLAYING';
     state.wave = 1;
     state.levelTimer = 90;
     state.spawnTimer = 1.1;
+    state.blockerCooldown = 0;
+    initBlockers();
     for (let i = 0; i < 4; i++) spawnToken();
     spawnShockwave(state.coreX, state.coreY, 320, COLORS.cyan, 4);
     audio.pulse();
@@ -929,6 +942,33 @@
       if (t.life <= 0) state.tokens.splice(i, 1);
     }
 
+    // Update moving cyber blockers (Level 2+) & check collision with player cursor drone
+    if (state.blockerCooldown > 0) state.blockerCooldown -= dt;
+    if (!spec.training && state.blockers.length > 0) {
+      for (const b of state.blockers) {
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (b.vx !== 0 && (b.x <= b.minX || b.x >= b.maxX)) b.vx *= -1;
+        if (b.vy !== 0 && (b.y <= b.minY || b.y >= b.maxY)) b.vy *= -1;
+
+        // Circle-AABB collision with player's cursor drone (radius 10)
+        const pr = 10;
+        const nearX = Math.max(b.x, Math.min(state.mouseX, b.x + b.w));
+        const nearY = Math.max(b.y, Math.min(state.mouseY, b.y + b.h));
+        const dist = Math.hypot(state.mouseX - nearX, state.mouseY - nearY);
+        if (dist <= pr && state.blockerCooldown <= 0) {
+          state.blockerCooldown = 0.65;
+          state.shield = Math.max(0, state.shield - 5);
+          state.shake = 8;
+          state.flashAlpha = 0.25;
+          state.flashColor = COLORS.danger;
+          spawnParticles(nearX, nearY, COLORS.danger, 14, 170);
+          spawnFloatingText(nearX, nearY - 14, 'BLOCKER HIT -5%', COLORS.danger, 13);
+          audio.hit();
+        }
+      }
+    }
+
     // Update threats
     for (let i = state.threats.length - 1; i >= 0; i--) {
       const th = state.threats[i];
@@ -1185,6 +1225,33 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(t.char, t.x, y + 1);
+      ctx.restore();
+    }
+  }
+
+  function drawBlockers() {
+    for (const b of state.blockers) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(20, 6, 24, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 4);
+      ctx.fill();
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = b.color;
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+
+      // Animated energy pulse line inside blocker
+      ctx.shadowBlur = 0;
+      const pulse = 0.45 + 0.45 * Math.sin(state.time * 8);
+      ctx.fillStyle = b.color;
+      ctx.globalAlpha = pulse;
+      if (b.w > b.h) {
+        ctx.fillRect(b.x + 6, b.y + b.h / 2 - 2, b.w - 12, 4);
+      } else {
+        ctx.fillRect(b.x + b.w / 2 - 2, b.y + 6, 4, b.h - 12);
+      }
       ctx.restore();
     }
   }
@@ -1856,6 +1923,7 @@
     }
 
     drawCore(analysis);
+    if (!getWaveSpec(state.wave).training) drawBlockers();
     drawTokens();
     drawThreats();
 
