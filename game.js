@@ -689,6 +689,11 @@
         });
         spawnFloatingText(state.coreX, state.coreY - 96, `L2 OBJ ${doneNum}/3 COMPLETE! +25s  +${bonus}${perfectTag}`, COLORS.emerald, 18);
         audio.waveClear();
+      } else if (state.wave >= WAVES.length - 1) {
+        state.mode = 'VICTORY';
+        state.flashAlpha = 0.4;
+        state.flashColor = COLORS.emerald;
+        audio.waveClear();
       } else {
         state.mode = 'WAVE_CLEAR';
         state.waveTimer = 2.1;
@@ -1903,11 +1908,42 @@
     drawButton('back', 515, 536, 250, 48, 'BACK TO MENU', COLORS.cyan, false);
   }
 
+  function drawVictoryOverlay() {
+    ctx.fillStyle = 'rgba(2, 12, 18, 0.8)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(310, 140, 660, 440, COLORS.emerald, 'rgba(4, 20, 32, 0.95)', 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText('● ALL SECURITY LAYERS ENCRYPTED', BASE_W / 2, 184);
+
+    ctx.font = '900 42px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.emerald;
+    ctx.shadowColor = COLORS.emerald;
+    ctx.shadowBlur = 24;
+    ctx.fillText('VICTORY!', BASE_W / 2, 236);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '600 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.text;
+    ctx.fillText(`FINAL SCORE : ${state.score}`, BASE_W / 2, 304);
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText(`BEST SCORE  : ${state.highScore}`, BASE_W / 2, 338);
+    ctx.fillStyle = COLORS.emerald;
+    ctx.fillText(`MAX ENTROPY : ${state.maxEntropySeen} BITS  |  TIME LEFT: ${Math.ceil(state.levelTimer)}s`, BASE_W / 2, 372);
+
+    drawButton('restart', 390, 438, 230, 52, 'PLAY AGAIN', COLORS.emerald, false);
+    drawButton('back', 660, 438, 230, 52, 'MAIN MENU', COLORS.cyan, false);
+  }
+
   function drawGameOverOverlay() {
     ctx.fillStyle = 'rgba(12, 2, 8, 0.72)';
     ctx.fillRect(0, 0, BASE_W, BASE_H);
 
-    drawPanel(360, 175, 560, 355, COLORS.danger, 'rgba(16, 6, 16, 0.92)', 14);
+    drawPanel(340, 165, 600, 380, COLORS.danger, 'rgba(16, 6, 16, 0.92)', 14);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1915,8 +1951,13 @@
     ctx.fillStyle = COLORS.danger;
     ctx.shadowColor = COLORS.danger;
     ctx.shadowBlur = 20;
-    ctx.fillText('VAULT BREACHED', BASE_W / 2, 248);
+    ctx.fillText('VAULT BREACHED', BASE_W / 2, 238);
     ctx.shadowBlur = 0;
+
+    const reason = state.levelTimer <= 0 && !getWaveSpec(state.wave).training ? 'COUNTDOWN TIMER EXPIRED' : 'SHIELD INTEGRITY DEPLETED';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.amber;
+    ctx.fillText(reason, BASE_W / 2, 274);
 
     ctx.font = '600 16px "JetBrains Mono", monospace';
     ctx.fillStyle = COLORS.text;
@@ -1926,7 +1967,8 @@
     ctx.fillStyle = COLORS.emerald;
     ctx.fillText(`MAX ENTROPY : ${state.maxEntropySeen} BITS  |  LAYER ${state.wave + 1}`, BASE_W / 2, 380);
 
-    drawButton('restart', 490, 428, 300, 54, 'REBOOT SYSTEM', COLORS.cyan, false);
+    drawButton('restart', 395, 434, 230, 52, 'REBOOT SYSTEM', COLORS.cyan, false);
+    drawButton('back', 655, 434, 230, 52, 'MAIN MENU', COLORS.muted, false);
   }
 
   function drawLevel1CompleteOverlay() {
@@ -2131,6 +2173,7 @@
     if (state.mode === 'TITLE') drawTitleOverlay();
     if (state.mode === 'INSTRUCTIONS') drawInstructionsOverlay();
     if (state.mode === 'LEVEL_SELECT') drawLevelSelectOverlay();
+    if (state.mode === 'VICTORY') drawVictoryOverlay();
     if (state.mode === 'GAME_OVER') drawGameOverOverlay();
 
     // Screen flash
