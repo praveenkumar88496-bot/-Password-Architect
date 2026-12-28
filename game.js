@@ -1,0 +1,1309 @@
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // --- Virtual design coordinate system (scales cleanly to any desktop viewport) ---
+  const BASE_W = 1280;
+  const BASE_H = 720;
+  let viewScale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  // --- Color palette ---
+  const COLORS = {
+    bg: '#040914',
+    grid: 'rgba(0, 180, 255, 0.08)',
+    gridBright: 'rgba(0, 240, 255, 0.16)',
+    panelBg: 'rgba(5, 15, 32, 0.82)',
+    panelBorder: 'rgba(0, 240, 255, 0.45)',
+    cyan: '#00f0ff',
+    blue: '#0088ff',
+    emerald: '#00ffaa',
+    amber: '#ffb800',
+    magenta: '#ff3ea5',
+    danger: '#ff3355',
+    text: '#e8f9ff',
+    muted: '#6c95b8',
+  };
+
+  // --- Audio Synthesizer (Web Audio API, no external assets) ---
+  class CyberAudio {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    playTone(freq, duration = 0.08, type = 'sine', gainVal = 0.06, slideTo = null) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), now + duration);
+      }
+      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+
+    collect() {
+      this.playTone(540 + Math.random() * 140, 0.07, 'triangle', 0.06, 980);
+    }
+
+    key() {
+      this.playTone(420 + Math.random() * 80, 0.045, 'square', 0.03, 620);
+    }
+
+    zap() {
+      this.playTone(880, 0.1, 'sawtooth', 0.045, 220);
+    }
+
+    pulse() {
+      this.playTone(220, 0.35, 'sawtooth', 0.07, 65);
+      this.playTone(440, 0.28, 'sine', 0.06, 120);
+    }
+
+    hit() {
+      this.playTone(135, 0.22, 'sawtooth', 0.08, 45);
+    }
+
+    waveClear() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        setTimeout(() => this.playTone(f, 0.18, 'triangle', 0.065), i * 85);
+      });
+    }
+
+    error() {
+      this.playTone(180, 0.12, 'square', 0.04, 120);
+    }
+  }
+
+  const audio = new CyberAudio();
+
+  // --- Wave Blueprints ---
+  const WAVES = [
+    {
+      name: 'LAYER 01 // PERIMETER',
+      targetEntropy: 36,
+      minLen: 6,
+      needUpper: false,
+      needLower: true,
+      needDigit: true,
+      needSymbol: false,
+      threatSpeed: 48,
+      spawnInterval: 2.3,
+    },
+    {
+      name: 'LAYER 02 // FIREWALL',
+      targetEntropy: 52,
+      minLen: 8,
+      needUpper: true,
+      needLower: true,
+      needDigit: true,
+      needSymbol: false,
+      threatSpeed: 60,
+      spawnInterval: 1.9,
+    },
+    {
+      name: 'LAYER 03 // ZERO-TRUST',
+      targetEntropy: 68,
+      minLen: 10,
+      needUpper: true,
+      needLower: true,
+      needDigit: true,
+      needSymbol: true,
+      threatSpeed: 72,
+      spawnInterval: 1.65,
+    },
+    {
+      name: 'LAYER 04 // QUANTUM VAULT',
+      targetEntropy: 84,
+      minLen: 12,
+      needUpper: true,
+      needLower: true,
+      needDigit: true,
+      needSymbol: true,
+      threatSpeed: 84,
+      spawnInterval: 1.45,
+    },
+  ];
+
+  function getWaveSpec(waveIndex) {
+    if (waveIndex < WAVES.length) return WAVES[waveIndex];
+    const extra = waveIndex - WAVES.length + 1;
+    return {
+      name: `LAYER ${String(waveIndex + 1).padStart(2, '0')} // OVERDRIVE`,
+      targetEntropy: 84 + extra * 14,
+      minLen: Math.min(18, 12 + extra),
+      needUpper: true,
+      needLower: true,
+      needDigit: true,
+      needSymbol: true,
+      threatSpeed: 84 + extra * 10,
+      spawnInterval: Math.max(0.85, 1.45 - extra * 0.12),
+    };
+  }
+
+  // --- Password analysis helpers ---
+  const WEAK_WORDS = ['123456', 'qwerty', 'password', 'admin', 'letmein', '0000', '1111'];
+  const THREAT_LABELS = ['123456', 'BRUTE', 'QWERTY', 'CRACK', 'DICT', 'HASH', 'BOTNET', 'PHISH', 'SPRAY', 'FLOOD'];
+
+  function analyzePassword(pwd) {
+    const hasLower = /[a-z]/.test(pwd);
+    const hasUpper = /[A-Z]/.test(pwd);
+    const hasDigit = /[0-9]/.test(pwd);
+    const hasSymbol = /[^a-zA-Z0-9]/.test(pwd);
+    const len = pwd.length;
+
+    let pool = 0;
+    if (hasLower) pool += 26;
+    if (hasUpper) pool += 26;
+    if (hasDigit) pool += 10;
+    if (hasSymbol) pool += 32;
+
+    let entropy = 0;
+    if (len > 0 && pool > 0) {
+      entropy = len * Math.log2(pool);
+      // Penalty for repeated characters
+      const uniqueRatio = new Set(pwd.split('')).size / len;
+      entropy *= 0.65 + 0.35 * uniqueRatio;
+      // Penalty for common weak substrings
+      const lower = pwd.toLowerCase();
+      if (WEAK_WORDS.some((w) => lower.includes(w))) entropy *= 0.55;
+    }
+
+    entropy = Math.round(entropy);
+
+    let tier = 'NONE';
+    let color = COLORS.muted;
+    if (entropy > 0 && entropy < 30) {
+      tier = 'WEAK';
+      color = COLORS.danger;
+    } else if (entropy >= 30 && entropy < 55) {
+      tier = 'MODERATE';
+      color = COLORS.amber;
+    } else if (entropy >= 55 && entropy < 80) {
+      tier = 'STRONG';
+      color = COLORS.cyan;
+    } else if (entropy >= 80) {
+      tier = 'FORTRESS';
+      color = COLORS.emerald;
+    }
+
+    return { len, hasLower, hasUpper, hasDigit, hasSymbol, entropy, tier, color };
+  }
+
+  // --- Digital Rain background ---
+  const rainColumns = [];
+  const RAIN_GLYPHS = '01ABCDEF#$%&*+<>=/\\';
+
+  function initRain() {
+    rainColumns.length = 0;
+    const count = 56;
+    for (let i = 0; i < count; i++) {
+      rainColumns.push({
+        x: (i / count) * BASE_W + Math.random() * 14,
+        y: Math.random() * BASE_H,
+        speed: 45 + Math.random() * 110,
+        len: 6 + Math.floor(Math.random() * 14),
+        alpha: 0.08 + Math.random() * 0.16,
+        chars: Array.from({ length: 20 }, () => RAIN_GLYPHS[Math.floor(Math.random() * RAIN_GLYPHS.length)]),
+      });
+    }
+  }
+
+  // --- Game state ---
+  const state = {
+    mode: 'TITLE', // TITLE | PLAYING | WAVE_CLEAR | GAME_OVER
+    time: 0,
+    score: 0,
+    highScore: Number(localStorage.getItem('pa_highscore') || 0),
+    wave: 0,
+    waveTimer: 0,
+    shield: 100,
+    maxShield: 100,
+    password: '',
+    maxPasswordLen: 20,
+    maxEntropySeen: 0,
+    combo: 0,
+    spawnTimer: 1.0,
+    tokenTimer: 0.6,
+    pulseCooldown: 0,
+    shake: 0,
+    flashAlpha: 0,
+    flashColor: COLORS.cyan,
+    mouseX: BASE_W / 2,
+    mouseY: BASE_H / 2,
+    hoveredButton: null,
+    coreX: 640,
+    coreY: 325,
+    coreRadius: 56,
+    tokens: [],
+    threats: [],
+    particles: [],
+    shockwaves: [],
+    floatingTexts: [],
+    prevChecks: { len: false, upper: false, lower: false, digit: false, symbol: false },
+    buttons: {},
+  };
+
+  initRain();
+
+  // --- Resize handler ---
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    viewScale = Math.min(w / BASE_W, h / BASE_H);
+    offsetX = (w - BASE_W * viewScale) / 2;
+    offsetY = (h - BASE_H * viewScale) / 2;
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  // --- Coordinate conversion ---
+  function toGameCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - offsetX) / viewScale,
+      y: (clientY - rect.top - offsetY) / viewScale,
+    };
+  }
+
+  // --- Spawners ---
+  function spawnParticles(x, y, color, count = 14, speed = 160) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.3 + Math.random() * 0.9) * speed;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 0.35 + Math.random() * 0.45,
+        maxLife: 0.8,
+        size: 1.5 + Math.random() * 3,
+        color,
+      });
+    }
+  }
+
+  function spawnFloatingText(x, y, text, color = COLORS.cyan, size = 16) {
+    state.floatingTexts.push({
+      x,
+      y,
+      text,
+      color,
+      size,
+      life: 1.0,
+      vy: -42,
+    });
+  }
+
+  function spawnShockwave(x, y, maxRadius, color = COLORS.cyan, lineWidth = 4) {
+    state.shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius,
+      color,
+      lineWidth,
+      life: 0.55,
+      maxLife: 0.55,
+    });
+  }
+
+  function spawnToken() {
+    if (state.tokens.length >= 10) return;
+    const kinds = [
+      { type: 'UPPER', chars: 'ABCDEFGHJKLMNPQRSTUVWXYZ', color: COLORS.cyan },
+      { type: 'LOWER', chars: 'abcdefghijkmnpqrstuvwxyz', color: COLORS.blue },
+      { type: 'DIGIT', chars: '23456789', color: COLORS.amber },
+      { type: 'SYMBOL', chars: '!@#$%&*?', color: COLORS.magenta },
+    ];
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const ch = kind.chars[Math.floor(Math.random() * kind.chars.length)];
+
+    // Spawn in playable ring around the core, avoiding HUD panels
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const x = state.coreX + side * (165 + Math.random() * 190);
+    const y = 135 + Math.random() * 330;
+
+    state.tokens.push({
+      x,
+      y,
+      vx: (Math.random() - 0.5) * 18,
+      vy: (Math.random() - 0.5) * 18,
+      radius: 22,
+      char: ch,
+      type: kind.type,
+      color: kind.color,
+      life: 9 + Math.random() * 4,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  function spawnThreat() {
+    const spec = getWaveSpec(state.wave);
+    const edge = Math.floor(Math.random() * 4);
+    let x, y;
+    if (edge === 0) {
+      x = 260 + Math.random() * 760;
+      y = -30;
+    } else if (edge === 1) {
+      x = BASE_W + 30;
+      y = 90 + Math.random() * 460;
+    } else if (edge === 2) {
+      x = 260 + Math.random() * 760;
+      y = BASE_H + 30;
+    } else {
+      x = -30;
+      y = 90 + Math.random() * 460;
+    }
+
+    const dx = state.coreX - x;
+    const dy = state.coreY - y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const spd = spec.threatSpeed * (0.85 + Math.random() * 0.35);
+    const hp = state.wave >= 2 && Math.random() < 0.28 ? 2 : 1;
+
+    state.threats.push({
+      x,
+      y,
+      vx: (dx / dist) * spd,
+      vy: (dy / dist) * spd,
+      radius: hp === 2 ? 26 : 20,
+      hp,
+      maxHp: hp,
+      label: THREAT_LABELS[Math.floor(Math.random() * THREAT_LABELS.length)],
+      color: hp === 2 ? COLORS.magenta : COLORS.danger,
+      angle: Math.atan2(dy, dx),
+      pulse: Math.random() * Math.PI * 2,
+    });
+  }
+
+  // --- Gameplay actions ---
+  function startGame() {
+    audio.unlock();
+    state.mode = 'PLAYING';
+    state.score = 0;
+    state.wave = 0;
+    state.shield = state.maxShield;
+    state.password = '';
+    state.maxEntropySeen = 0;
+    state.combo = 0;
+    state.tokens = [];
+    state.threats = [];
+    state.particles = [];
+    state.shockwaves = [];
+    state.floatingTexts = [];
+    state.spawnTimer = 0.9;
+    state.tokenTimer = 0.4;
+    state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+    for (let i = 0; i < 4; i++) spawnToken();
+    spawnShockwave(state.coreX, state.coreY, 260, COLORS.cyan, 4);
+    audio.pulse();
+  }
+
+  function appendChar(ch, sourceX = state.coreX, sourceY = 580, isToken = false) {
+    if (state.mode !== 'PLAYING') return;
+    if (state.password.length >= state.maxPasswordLen) {
+      audio.error();
+      spawnFloatingText(state.coreX, 540, 'MAX LENGTH REACHED', COLORS.amber, 14);
+      return;
+    }
+
+    state.password += ch;
+    const analysis = analyzePassword(state.password);
+    if (analysis.entropy > state.maxEntropySeen) state.maxEntropySeen = analysis.entropy;
+
+    if (isToken) {
+      audio.collect();
+      state.score += 15;
+      spawnFloatingText(sourceX, sourceY - 12, `+${ch}`, COLORS.emerald, 18);
+    } else {
+      audio.key();
+      state.score += 8;
+    }
+
+    spawnParticles(sourceX, sourceY, isToken ? COLORS.emerald : COLORS.cyan, isToken ? 16 : 6, 130);
+    checkMilestones(analysis);
+  }
+
+  function checkMilestones(analysis) {
+    const spec = getWaveSpec(state.wave);
+    const checks = {
+      len: analysis.len >= spec.minLen,
+      upper: !spec.needUpper || analysis.hasUpper,
+      lower: !spec.needLower || analysis.hasLower,
+      digit: !spec.needDigit || analysis.hasDigit,
+      symbol: !spec.needSymbol || analysis.hasSymbol,
+    };
+
+    let newMilestone = false;
+    for (const key of Object.keys(checks)) {
+      if (checks[key] && !state.prevChecks[key]) {
+        newMilestone = true;
+      }
+    }
+    state.prevChecks = checks;
+
+    if (newMilestone) {
+      // Mini firewall pulse clears closest threat(s)
+      spawnShockwave(state.coreX, state.coreY, 220, COLORS.emerald, 3);
+      state.threats.forEach((t) => {
+        const d = Math.hypot(t.x - state.coreX, t.y - state.coreY);
+        if (d < 220) {
+          t.hp = 0;
+          state.score += 40;
+          spawnParticles(t.x, t.y, COLORS.cyan, 14, 170);
+          spawnFloatingText(t.x, t.y, 'BLOCKED +40', COLORS.cyan, 14);
+        }
+      });
+      state.threats = state.threats.filter((t) => t.hp > 0);
+      spawnFloatingText(state.coreX, state.coreY - 82, 'RULE SATISFIED!', COLORS.emerald, 16);
+      audio.zap();
+    }
+  }
+
+  function deployPassword() {
+    if (state.mode !== 'PLAYING') return;
+    const spec = getWaveSpec(state.wave);
+    const analysis = analyzePassword(state.password);
+
+    const rulesOk =
+      analysis.len >= spec.minLen &&
+      (!spec.needUpper || analysis.hasUpper) &&
+      (!spec.needLower || analysis.hasLower) &&
+      (!spec.needDigit || analysis.hasDigit) &&
+      (!spec.needSymbol || analysis.hasSymbol);
+
+    if (rulesOk && analysis.entropy >= spec.targetEntropy) {
+      // Success! Massive Encryption Shockwave & Wave Clear
+      const bonus = analysis.entropy * 10 + Math.round(state.shield * 3);
+      state.score += bonus;
+      if (state.score > state.highScore) {
+        state.highScore = state.score;
+        localStorage.setItem('pa_highscore', String(state.highScore));
+      }
+
+      spawnShockwave(state.coreX, state.coreY, 900, COLORS.emerald, 8);
+      spawnShockwave(state.coreX, state.coreY, 640, COLORS.cyan, 5);
+      state.threats.forEach((t) => {
+        spawnParticles(t.x, t.y, COLORS.emerald, 16, 220);
+      });
+      state.threats = [];
+      state.flashAlpha = 0.35;
+      state.flashColor = COLORS.emerald;
+      state.shake = 12;
+      state.shield = Math.min(state.maxShield, state.shield + 20);
+      state.mode = 'WAVE_CLEAR';
+      state.waveTimer = 2.1;
+      spawnFloatingText(state.coreX, state.coreY - 96, `ENCRYPTED! +${bonus}`, COLORS.emerald, 24);
+      audio.waveClear();
+    } else {
+      // Partial pulse if at least 4 chars
+      if (analysis.len >= 4) {
+        const radius = 140 + analysis.entropy * 3.2;
+        spawnShockwave(state.coreX, state.coreY, radius, COLORS.amber, 4);
+        let cleared = 0;
+        state.threats.forEach((t) => {
+          if (Math.hypot(t.x - state.coreX, t.y - state.coreY) <= radius) {
+            t.hp -= 1;
+            if (t.hp <= 0) {
+              cleared++;
+              state.score += 35;
+              spawnParticles(t.x, t.y, COLORS.amber, 14, 170);
+            }
+          }
+        });
+        state.threats = state.threats.filter((t) => t.hp > 0);
+        spawnFloatingText(
+          state.coreX,
+          state.coreY - 88,
+          cleared > 0 ? `PARTIAL PULSE (${cleared} HIT)` : 'SPEC NOT MET YET',
+          COLORS.amber,
+          15
+        );
+        audio.pulse();
+      } else {
+        audio.error();
+        spawnFloatingText(state.coreX, state.coreY - 88, 'TYPE OR CLICK TOKENS', COLORS.danger, 15);
+      }
+    }
+  }
+
+  function clearPassword() {
+    state.password = '';
+    state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+    audio.key();
+  }
+
+  // --- Input handling ---
+  window.addEventListener('keydown', (e) => {
+    if (state.mode === 'TITLE' || state.mode === 'GAME_OVER') {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        startGame();
+      }
+      return;
+    }
+
+    if (state.mode !== 'PLAYING') return;
+
+    audio.unlock();
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      state.password = state.password.slice(0, -1);
+      state.prevChecks = {
+        len: state.password.length >= getWaveSpec(state.wave).minLen,
+        upper: !getWaveSpec(state.wave).needUpper || /[A-Z]/.test(state.password),
+        lower: !getWaveSpec(state.wave).needLower || /[a-z]/.test(state.password),
+        digit: !getWaveSpec(state.wave).needDigit || /[0-9]/.test(state.password),
+        symbol: !getWaveSpec(state.wave).needSymbol || /[^a-zA-Z0-9]/.test(state.password),
+      };
+      audio.key();
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      deployPassword();
+      return;
+    }
+    if (e.key === 'Escape') {
+      clearPassword();
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === ' ') {
+        e.preventDefault();
+        deployPassword();
+      } else {
+        appendChar(e.key, state.coreX, 600, false);
+      }
+    }
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const p = toGameCoords(e.clientX, e.clientY);
+    state.mouseX = p.x;
+    state.mouseY = p.y;
+    state.hoveredButton = null;
+    for (const [id, rect] of Object.entries(state.buttons)) {
+      if (p.x >= rect.x && p.x <= rect.x + rect.w && p.y >= rect.y && p.y <= rect.y + rect.h) {
+        state.hoveredButton = id;
+        break;
+      }
+    }
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    audio.unlock();
+    const p = toGameCoords(e.clientX, e.clientY);
+    state.mouseX = p.x;
+    state.mouseY = p.y;
+
+    // Check UI buttons first
+    for (const [id, rect] of Object.entries(state.buttons)) {
+      if (p.x >= rect.x && p.x <= rect.x + rect.w && p.y >= rect.y && p.y <= rect.y + rect.h) {
+        if (id === 'start' || id === 'restart') startGame();
+        else if (id === 'deploy') deployPassword();
+        else if (id === 'clear') clearPassword();
+        else if (id === 'mute') audio.muted = !audio.muted;
+        return;
+      }
+    }
+
+    if (state.mode !== 'PLAYING') return;
+
+    // 1. Check clicking a floating character token
+    for (let i = state.tokens.length - 1; i >= 0; i--) {
+      const t = state.tokens[i];
+      if (Math.hypot(p.x - t.x, p.y - t.y) <= t.radius + 10) {
+        appendChar(t.char, t.x, t.y, true);
+        state.tokens.splice(i, 1);
+        return;
+      }
+    }
+
+    // 2. Check clicking an incoming threat packet (manual firewall zap)
+    for (let i = state.threats.length - 1; i >= 0; i--) {
+      const th = state.threats[i];
+      if (Math.hypot(p.x - th.x, p.y - th.y) <= th.radius + 14) {
+        th.hp -= 1;
+        spawnParticles(th.x, th.y, th.color, 14, 180);
+        audio.zap();
+        if (th.hp <= 0) {
+          state.score += 30;
+          spawnFloatingText(th.x, th.y - 10, '+30', COLORS.cyan, 14);
+          state.threats.splice(i, 1);
+        } else {
+          spawnFloatingText(th.x, th.y - 10, 'HIT!', COLORS.amber, 13);
+        }
+        return;
+      }
+    }
+  });
+
+  // --- Update loop ---
+  function update(dt) {
+    state.time += dt;
+
+    // Update digital rain
+    for (const col of rainColumns) {
+      col.y += col.speed * dt;
+      if (col.y - col.len * 18 > BASE_H) {
+        col.y = -Math.random() * 140;
+        col.speed = 45 + Math.random() * 110;
+      }
+    }
+
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 28);
+    if (state.flashAlpha > 0) state.flashAlpha = Math.max(0, state.flashAlpha - dt * 1.4);
+
+    // Update particles
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= 0.96;
+      pt.vy *= 0.96;
+      pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+
+    // Update shockwaves
+    for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+      const sw = state.shockwaves[i];
+      sw.life -= dt;
+      const t = 1 - sw.life / sw.maxLife;
+      sw.radius = 18 + (sw.maxRadius - 18) * (1 - Math.pow(1 - t, 3));
+      if (sw.life <= 0) state.shockwaves.splice(i, 1);
+    }
+
+    // Update floating texts
+    for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = state.floatingTexts[i];
+      ft.y += ft.vy * dt;
+      ft.life -= dt * 0.9;
+      if (ft.life <= 0) state.floatingTexts.splice(i, 1);
+    }
+
+    if (state.mode === 'WAVE_CLEAR') {
+      state.waveTimer -= dt;
+      if (state.waveTimer <= 0) {
+        state.wave += 1;
+        state.password = '';
+        state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+        state.mode = 'PLAYING';
+        state.tokens = [];
+        for (let i = 0; i < 4; i++) spawnToken();
+        spawnShockwave(state.coreX, state.coreY, 260, COLORS.cyan, 4);
+      }
+      return;
+    }
+
+    if (state.mode !== 'PLAYING') return;
+
+    const spec = getWaveSpec(state.wave);
+
+    // Spawn tokens
+    state.tokenTimer -= dt;
+    if (state.tokenTimer <= 0) {
+      spawnToken();
+      state.tokenTimer = 1.65;
+    }
+
+    // Spawn threats
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0) {
+      spawnThreat();
+      state.spawnTimer = spec.spawnInterval;
+    }
+
+    // Update tokens
+    for (let i = state.tokens.length - 1; i >= 0; i--) {
+      const t = state.tokens[i];
+      t.x += t.vx * dt;
+      t.y += t.vy * dt;
+      t.life -= dt;
+      t.phase += dt * 3;
+      if (t.x < 290 || t.x > 990) t.vx *= -1;
+      if (t.y < 105 || t.y > 495) t.vy *= -1;
+      if (t.life <= 0) state.tokens.splice(i, 1);
+    }
+
+    // Update threats
+    for (let i = state.threats.length - 1; i >= 0; i--) {
+      const th = state.threats[i];
+      th.x += th.vx * dt;
+      th.y += th.vy * dt;
+      th.pulse += dt * 6;
+
+      if (Math.hypot(th.x - state.coreX, th.y - state.coreY) <= state.coreRadius + th.radius - 4) {
+        const dmg = th.maxHp === 2 ? 22 : 14;
+        state.shield = Math.max(0, state.shield - dmg);
+        state.shake = 14;
+        state.flashAlpha = 0.35;
+        state.flashColor = COLORS.danger;
+        spawnParticles(th.x, th.y, COLORS.danger, 22, 220);
+        spawnFloatingText(state.coreX, state.coreY - 70, `BREACH -${dmg}%`, COLORS.danger, 18);
+        audio.hit();
+        state.threats.splice(i, 1);
+
+        if (state.shield <= 0) {
+          state.mode = 'GAME_OVER';
+          if (state.score > state.highScore) {
+            state.highScore = state.score;
+            localStorage.setItem('pa_highscore', String(state.highScore));
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // --- Drawing helpers ---
+  function drawPanel(x, y, w, h, borderColor = COLORS.panelBorder, bg = COLORS.panelBg, radius = 10) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = borderColor;
+    ctx.shadowColor = borderColor;
+    ctx.shadowBlur = 14;
+    ctx.stroke();
+    ctx.restore();
+
+    // Subtle corner brackets
+    const b = 10;
+    ctx.strokeStyle = COLORS.cyan;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y + b); ctx.lineTo(x, y); ctx.lineTo(x + b, y);
+    ctx.moveTo(x + w - b, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + b);
+    ctx.moveTo(x, y + h - b); ctx.lineTo(x, y + h); ctx.lineTo(x + b, y + h);
+    ctx.moveTo(x + w - b, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - b);
+    ctx.stroke();
+  }
+
+  function drawButton(id, x, y, w, h, label, accent = COLORS.cyan, filled = false) {
+    state.buttons[id] = { x, y, w, h };
+    const hovered = state.hoveredButton === id;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    if (filled || hovered) {
+      ctx.fillStyle = hovered ? accent : 'rgba(0, 240, 255, 0.16)';
+    } else {
+      ctx.fillStyle = 'rgba(4, 14, 30, 0.85)';
+    }
+    ctx.fill();
+    ctx.lineWidth = hovered ? 2.2 : 1.5;
+    ctx.strokeStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = hovered ? 22 : 10;
+    ctx.stroke();
+
+    ctx.font = '700 14px "Orbitron", "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = hovered ? '#03101e' : accent;
+    ctx.shadowBlur = hovered ? 0 : 6;
+    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+    ctx.restore();
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    // Subtle radial aura behind the core
+    const grad = ctx.createRadialGradient(state.coreX, state.coreY, 20, state.coreX, state.coreY, 520);
+    grad.addColorStop(0, 'rgba(0, 140, 255, 0.14)');
+    grad.addColorStop(0.5, 'rgba(0, 70, 160, 0.06)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    // Animated cyber grid
+    const gridSize = 48;
+    const driftY = (state.time * 16) % gridSize;
+    ctx.strokeStyle = COLORS.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= BASE_W; x += gridSize) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, BASE_H);
+    }
+    for (let y = driftY; y <= BASE_H; y += gridSize) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(BASE_W, y);
+    }
+    ctx.stroke();
+
+    // Digital matrix rain
+    ctx.font = '13px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    for (const col of rainColumns) {
+      for (let i = 0; i < col.len; i++) {
+        const y = col.y - i * 18;
+        if (y < -20 || y > BASE_H + 20) continue;
+        const fade = 1 - i / col.len;
+        ctx.fillStyle =
+          i === 0
+            ? `rgba(180, 250, 255, ${col.alpha * 1.4})`
+            : `rgba(0, 210, 255, ${col.alpha * fade})`;
+        const ch = col.chars[(i + Math.floor(state.time * 4)) % col.chars.length];
+        ctx.fillText(ch, col.x, y);
+      }
+    }
+  }
+
+  function drawCore(analysis) {
+    const cx = state.coreX;
+    const cy = state.coreY;
+    const r = state.coreRadius;
+    const accent = analysis.entropy > 0 ? analysis.color : COLORS.cyan;
+
+    // Outer rotating dashed ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.time * 0.45);
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner counter-rotating ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-state.time * 0.75);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 14;
+    ctx.setLineDash([28, 18]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Core hexagon vault
+    ctx.save();
+    ctx.translate(cx, cy);
+    const pulse = 1 + Math.sin(state.time * 3.5) * 0.03;
+    ctx.scale(pulse, pulse);
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const coreGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, r);
+    coreGrad.addColorStop(0, 'rgba(0, 240, 255, 0.35)');
+    coreGrad.addColorStop(1, 'rgba(4, 18, 42, 0.92)');
+    ctx.fillStyle = coreGrad;
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 20;
+    ctx.stroke();
+
+    // Entropy readout inside core
+    ctx.shadowBlur = 0;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 24px "Orbitron", monospace';
+    ctx.fillText(`${analysis.entropy}`, 0, -6);
+    ctx.fillStyle = accent;
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.fillText('BITS', 0, 16);
+    ctx.restore();
+  }
+
+  function drawTokens() {
+    for (const t of state.tokens) {
+      const bob = Math.sin(t.phase) * 3;
+      const y = t.y + bob;
+      const alpha = Math.min(1, t.life / 1.5);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = t.x + Math.cos(a) * t.radius;
+        const py = y + Math.sin(a) * t.radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(6, 20, 42, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = t.color;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = t.color;
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(t.char, t.x, y + 1);
+      ctx.restore();
+    }
+  }
+
+  function drawThreats() {
+    for (const th of state.threats) {
+      ctx.save();
+      ctx.translate(th.x, th.y);
+      const scale = 1 + Math.sin(th.pulse) * 0.06;
+      ctx.scale(scale, scale);
+
+      // Diamond threat packet
+      ctx.beginPath();
+      ctx.moveTo(0, -th.radius);
+      ctx.lineTo(th.radius * 1.15, 0);
+      ctx.lineTo(0, th.radius);
+      ctx.lineTo(-th.radius * 1.15, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(40, 6, 18, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = th.color;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = th.color;
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffe5ea';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(th.label, 0, 1);
+      ctx.restore();
+    }
+  }
+
+  function drawHUD(analysis) {
+    const spec = getWaveSpec(state.wave);
+
+    // Top bar
+    drawPanel(24, 18, 1232, 54, 'rgba(0, 240, 255, 0.35)', 'rgba(4, 12, 26, 0.85)', 8);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 18px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText('PASSWORD ARCHITECT', 44, 46);
+
+    ctx.font = '600 13px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(spec.name, 330, 46);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '700 15px "JetBrains Mono", monospace';
+    ctx.fillText(`SCORE ${String(state.score).padStart(6, '0')}`, 990, 46);
+    ctx.fillStyle = COLORS.amber;
+    ctx.fillText(`BEST ${String(state.highScore).padStart(6, '0')}`, 1140, 46);
+
+    drawButton('mute', 1166, 29, 74, 32, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
+
+    // Left Panel: Blueprint Requirements
+    drawPanel(24, 92, 238, 286);
+    ctx.textAlign = 'left';
+    ctx.font = '700 13px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText('SECURITY SPEC', 42, 120);
+
+    const rules = [
+      { label: `LENGTH >= ${spec.minLen} (${analysis.len})`, ok: analysis.len >= spec.minLen },
+      { label: `ENTROPY >= ${spec.targetEntropy}b`, ok: analysis.entropy >= spec.targetEntropy },
+      { label: 'LOWERCASE [a-z]', ok: !spec.needLower || analysis.hasLower, required: spec.needLower },
+      { label: 'UPPERCASE [A-Z]', ok: !spec.needUpper || analysis.hasUpper, required: spec.needUpper },
+      { label: 'DIGIT     [0-9]', ok: !spec.needDigit || analysis.hasDigit, required: spec.needDigit },
+      { label: 'SYMBOL    [!@#]', ok: !spec.needSymbol || analysis.hasSymbol, required: spec.needSymbol },
+    ];
+
+    let ry = 158;
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    for (const r of rules) {
+      ctx.fillStyle = r.required === false ? COLORS.muted : r.ok ? COLORS.emerald : COLORS.danger;
+      ctx.fillText(r.ok ? '[✓]' : '[ ]', 42, ry);
+      ctx.fillStyle = r.required === false ? COLORS.muted : r.ok ? COLORS.text : '#b8d4ea';
+      ctx.fillText(r.label, 74, ry);
+      ry += 32;
+    }
+
+    // Right Panel: Shield & Strength Meter
+    drawPanel(1018, 92, 238, 286);
+    ctx.font = '700 13px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.textAlign = 'left';
+    ctx.fillText('VAULT STATUS', 1036, 120);
+
+    // Shield bar
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`SHIELD INTEGRITY: ${Math.round(state.shield)}%`, 1036, 152);
+    ctx.fillStyle = 'rgba(0, 40, 80, 0.7)';
+    ctx.fillRect(1036, 166, 202, 16);
+    const shieldColor = state.shield > 55 ? COLORS.cyan : state.shield > 25 ? COLORS.amber : COLORS.danger;
+    ctx.fillStyle = shieldColor;
+    ctx.fillRect(1036, 166, 202 * (state.shield / state.maxShield), 16);
+
+    // Entropy bar
+    const eRatio = Math.min(1, analysis.entropy / spec.targetEntropy);
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`ENTROPY: ${analysis.entropy} / ${spec.targetEntropy} BITS`, 1036, 214);
+    ctx.fillStyle = 'rgba(0, 40, 80, 0.7)';
+    ctx.fillRect(1036, 228, 202, 16);
+    ctx.fillStyle = analysis.color;
+    ctx.fillRect(1036, 228, 202 * eRatio, 16);
+
+    ctx.font = '700 13px "Orbitron", monospace';
+    ctx.fillStyle = analysis.color;
+    ctx.fillText(`TIER: ${analysis.tier}`, 1036, 274);
+
+    ctx.font = '400 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('• Type keys or click tokens', 1036, 310);
+    ctx.fillText('• Click red threats to zap', 1036, 330);
+    ctx.fillText('• ENTER/SPACE to deploy', 1036, 350);
+
+    // Bottom Panel: Interactive Password Console
+    drawPanel(200, 548, 880, 140, analysis.color);
+    ctx.textAlign = 'left';
+    ctx.font = '700 12px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText('ACTIVE PASSWORD BLUEPRINT', 226, 574);
+
+    // Input box
+    ctx.fillStyle = 'rgba(2, 8, 20, 0.9)';
+    ctx.fillRect(224, 592, 626, 54);
+    ctx.strokeStyle = analysis.color;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(224, 592, 626, 54);
+
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    const displayPwd = state.password || '';
+    const cursor = Math.floor(state.time * 2) % 2 === 0 ? '▌' : '';
+    ctx.fillText(displayPwd + cursor, 240, 620);
+
+    if (!displayPwd) {
+      ctx.font = '400 15px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(108, 149, 184, 0.65)';
+      ctx.fillText('Type a password or click floating hex tokens...', 258, 620);
+    }
+
+    drawButton('deploy', 868, 592, 186, 54, 'DEPLOY [↵]', analysis.entropy >= spec.targetEntropy ? COLORS.emerald : COLORS.cyan, false);
+    drawButton('clear', 224, 656, 120, 22, 'CLEAR [ESC]', COLORS.muted);
+
+    ctx.textAlign = 'right';
+    ctx.font = '400 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`${state.password.length} / ${state.maxPasswordLen} CHARS`, 850, 668);
+  }
+
+  function drawTitleOverlay() {
+    ctx.fillStyle = 'rgba(3, 8, 18, 0.62)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(290, 145, 700, 410, COLORS.cyan, 'rgba(5, 16, 36, 0.9)', 14);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 46px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.shadowColor = COLORS.cyan;
+    ctx.shadowBlur = 24;
+    ctx.fillText('PASSWORD', BASE_W / 2, 232);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('ARCHITECT', BASE_W / 2, 286);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '500 15px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#8cc9ea';
+    ctx.fillText('Craft high-entropy keys to shield the cyber-vault.', BASE_W / 2, 344);
+    ctx.fillText('Type on your keyboard or click drifting hex tokens.', BASE_W / 2, 370);
+    ctx.fillText('Zap incoming threats & press ENTER to deploy.', BASE_W / 2, 396);
+
+    drawButton('start', 490, 444, 300, 56, 'INITIALIZE DEFENSE', COLORS.cyan, false);
+  }
+
+  function drawGameOverOverlay() {
+    ctx.fillStyle = 'rgba(12, 2, 8, 0.72)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(360, 175, 560, 355, COLORS.danger, 'rgba(16, 6, 16, 0.92)', 14);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 38px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.danger;
+    ctx.shadowColor = COLORS.danger;
+    ctx.shadowBlur = 20;
+    ctx.fillText('VAULT BREACHED', BASE_W / 2, 248);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '600 16px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.text;
+    ctx.fillText(`FINAL SCORE : ${state.score}`, BASE_W / 2, 316);
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText(`BEST SCORE  : ${state.highScore}`, BASE_W / 2, 348);
+    ctx.fillStyle = COLORS.emerald;
+    ctx.fillText(`MAX ENTROPY : ${state.maxEntropySeen} BITS  |  LAYER ${state.wave + 1}`, BASE_W / 2, 380);
+
+    drawButton('restart', 490, 428, 300, 54, 'REBOOT SYSTEM', COLORS.cyan, false);
+  }
+
+  function drawWaveClearOverlay() {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 40px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.emerald;
+    ctx.shadowColor = COLORS.emerald;
+    ctx.shadowBlur = 22;
+    ctx.fillText(`LAYER ${state.wave + 1} SECURED`, BASE_W / 2, 210);
+    ctx.shadowBlur = 0;
+  }
+
+  // --- Main render ---
+  function render() {
+    state.buttons = {};
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Letterbox fill
+    ctx.fillStyle = '#02050b';
+    ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+
+    const sx = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+    const sy = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+    ctx.translate(offsetX + sx, offsetY + sy);
+    ctx.scale(viewScale, viewScale);
+
+    // Clip to design frame
+    ctx.beginPath();
+    ctx.rect(0, 0, BASE_W, BASE_H);
+    ctx.clip();
+
+    drawBackground();
+
+    const analysis = analyzePassword(state.password);
+
+    // Shockwaves
+    for (const sw of state.shockwaves) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, sw.life / sw.maxLife);
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = sw.lineWidth;
+      ctx.shadowColor = sw.color;
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawCore(analysis);
+    drawTokens();
+    drawThreats();
+
+    // Particles
+    for (const pt of state.particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.shadowColor = pt.color;
+      ctx.shadowBlur = 8;
+      ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+      ctx.restore();
+    }
+
+    // Floating texts
+    for (const ft of state.floatingTexts) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, ft.life);
+      ctx.font = `700 ${ft.size}px "Orbitron", "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = ft.color;
+      ctx.shadowColor = ft.color;
+      ctx.shadowBlur = 10;
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+
+    if (state.mode === 'PLAYING' || state.mode === 'WAVE_CLEAR') {
+      drawHUD(analysis);
+    }
+
+    if (state.mode === 'WAVE_CLEAR') drawWaveClearOverlay();
+    if (state.mode === 'TITLE') drawTitleOverlay();
+    if (state.mode === 'GAME_OVER') drawGameOverOverlay();
+
+    // Screen flash
+    if (state.flashAlpha > 0) {
+      ctx.fillStyle = state.flashColor;
+      ctx.globalAlpha = state.flashAlpha;
+      ctx.fillRect(0, 0, BASE_W, BASE_H);
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle scanlines overlay
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+    for (let y = 0; y < BASE_H; y += 4) {
+      ctx.fillRect(0, y, BASE_W, 1);
+    }
+
+    ctx.restore();
+  }
+
+  // --- Continuous game loop ---
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
