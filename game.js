@@ -293,6 +293,7 @@
     password: '',
     maxPasswordLen: 20,
     maxEntropySeen: 0,
+    objMistakes: 0,
     paletteTab: 'UPPER',
     selectedChar: 'A',
     combo: 0,
@@ -467,6 +468,7 @@
     state.shield = state.maxShield;
     state.password = '';
     state.maxEntropySeen = 0;
+    state.objMistakes = 0;
     state.combo = 0;
     state.tokens = [];
     state.threats = [];
@@ -559,8 +561,10 @@
 
     if (missing.length === 0) {
       // Success! Massive Encryption Shockwave & Wave Clear
-      const bonus = analysis.entropy * 10 + Math.round(state.shield * 3);
+      const perfectBonus = state.objMistakes === 0 ? 150 : 0;
+      const bonus = analysis.entropy * 10 + Math.round(state.shield * 3) + perfectBonus;
       state.score += bonus;
+      state.objMistakes = 0;
       if (state.score > state.highScore) {
         state.highScore = state.score;
         localStorage.setItem('pa_highscore', String(state.highScore));
@@ -577,22 +581,24 @@
       state.shake = 12;
       state.shield = Math.min(state.maxShield, state.shield + 20);
 
+      const perfectTag = perfectBonus > 0 ? ' (NO MISTAKES!)' : '';
       // Advance Level 1 sub-objectives before moving to Layer 02
       if (state.wave === 0 && state.trainingObj < TRAINING_OBJECTIVES.length - 1) {
         const doneNum = state.trainingObj + 1;
         state.trainingObj += 1;
         state.password = '';
         state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
-        spawnFloatingText(state.coreX, state.coreY - 96, `OBJECTIVE ${doneNum}/3 COMPLETE! +${bonus}`, COLORS.emerald, 20);
+        spawnFloatingText(state.coreX, state.coreY - 96, `OBJECTIVE ${doneNum}/3 COMPLETE! +${bonus}${perfectTag}`, COLORS.emerald, 19);
         audio.waveClear();
       } else {
         state.mode = 'WAVE_CLEAR';
         state.waveTimer = 2.1;
-        spawnFloatingText(state.coreX, state.coreY - 96, `ALL RULES MET! +${bonus}`, COLORS.emerald, 22);
+        spawnFloatingText(state.coreX, state.coreY - 96, `ALL RULES MET! +${bonus}${perfectTag}`, COLORS.emerald, 20);
         audio.waveClear();
       }
     } else {
       // Prevent invalid password submission and show red warning feedback
+      state.objMistakes += 1;
       audio.error();
       state.shake = 7;
       state.flashAlpha = 0.22;
