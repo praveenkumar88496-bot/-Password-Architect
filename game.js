@@ -232,7 +232,7 @@
 
   // --- Game state ---
   const state = {
-    mode: 'TITLE', // TITLE | PLAYING | WAVE_CLEAR | GAME_OVER
+    mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | PLAYING | WAVE_CLEAR | GAME_OVER
     time: 0,
     score: 0,
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
@@ -253,6 +253,7 @@
     mouseX: BASE_W / 2,
     mouseY: BASE_H / 2,
     hoveredButton: null,
+    hoverAnim: {},
     coreX: 640,
     coreY: 325,
     coreRadius: 56,
@@ -404,11 +405,11 @@
   }
 
   // --- Gameplay actions ---
-  function startGame() {
+  function startGame(startWave = 0) {
     audio.unlock();
     state.mode = 'PLAYING';
     state.score = 0;
-    state.wave = 0;
+    state.wave = startWave;
     state.shield = state.maxShield;
     state.password = '';
     state.maxEntropySeen = 0;
@@ -565,7 +566,15 @@
     if (state.mode === 'TITLE' || state.mode === 'GAME_OVER') {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        startGame();
+        startGame(0);
+      }
+      return;
+    }
+
+    if (state.mode === 'INSTRUCTIONS' || state.mode === 'LEVEL_SELECT') {
+      if (e.key === 'Escape') {
+        audio.key();
+        state.mode = 'TITLE';
       }
       return;
     }
@@ -627,8 +636,20 @@
     // Check UI buttons first
     for (const [id, rect] of Object.entries(state.buttons)) {
       if (p.x >= rect.x && p.x <= rect.x + rect.w && p.y >= rect.y && p.y <= rect.y + rect.h) {
-        if (id === 'start' || id === 'restart') startGame();
-        else if (id === 'deploy') deployPassword();
+        if (id === 'start' || id === 'restart') startGame(0);
+        else if (id === 'instructions') {
+          audio.key();
+          state.mode = 'INSTRUCTIONS';
+        } else if (id === 'levels') {
+          audio.key();
+          state.mode = 'LEVEL_SELECT';
+        } else if (id === 'back') {
+          audio.key();
+          state.mode = 'TITLE';
+        } else if (id.startsWith('level_')) {
+          const idx = Number(id.replace('level_', ''));
+          startGame(idx);
+        } else if (id === 'deploy') deployPassword();
         else if (id === 'clear') clearPassword();
         else if (id === 'mute') audio.muted = !audio.muted;
         return;
@@ -669,6 +690,13 @@
   // --- Update loop ---
   function update(dt) {
     state.time += dt;
+
+    // Smooth button hover animations
+    for (const id of Object.keys(state.buttons)) {
+      const target = state.hoveredButton === id ? 1 : 0;
+      const cur = state.hoverAnim[id] || 0;
+      state.hoverAnim[id] = cur + (target - cur) * Math.min(1, dt * 14);
+    }
 
     // Update digital rain
     for (const col of rainColumns) {
@@ -812,28 +840,55 @@
 
   function drawButton(id, x, y, w, h, label, accent = COLORS.cyan, filled = false) {
     state.buttons[id] = { x, y, w, h };
-    const hovered = state.hoveredButton === id;
+    const t = state.hoverAnim[id] || 0;
+    const scale = 1 + t * 0.03;
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+
     ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-w / 2, -h / 2);
+
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
-    if (filled || hovered) {
-      ctx.fillStyle = hovered ? accent : 'rgba(0, 240, 255, 0.16)';
+    ctx.roundRect(0, 0, w, h, 9);
+    if (filled) {
+      ctx.fillStyle = t > 0.5 ? accent : 'rgba(0, 240, 255, 0.22)';
     } else {
-      ctx.fillStyle = 'rgba(4, 14, 30, 0.85)';
+      ctx.fillStyle = `rgba(0, 200, 255, ${0.06 + t * 0.2})`;
     }
     ctx.fill();
-    ctx.lineWidth = hovered ? 2.2 : 1.5;
+
+    // Outer glow & border
+    ctx.lineWidth = 1.6 + t * 1.2;
     ctx.strokeStyle = accent;
     ctx.shadowColor = accent;
-    ctx.shadowBlur = hovered ? 22 : 10;
+    ctx.shadowBlur = 10 + t * 22;
     ctx.stroke();
+
+    // Animated sheen sweep on hover
+    if (t > 0.05) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(0, 0, w, h, 9);
+      ctx.clip();
+      const sweepX = ((state.time * 220) % (w + 120)) - 60;
+      const grad = ctx.createLinearGradient(sweepX - 40, 0, sweepX + 40, 0);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.5, `rgba(255,255,255,${0.22 * t})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
     ctx.font = '700 14px "Orbitron", "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = hovered ? '#03101e' : accent;
-    ctx.shadowBlur = hovered ? 0 : 6;
-    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+    ctx.fillStyle = t > 0.65 ? '#03101e' : '#f0fbff';
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = t > 0.65 ? 0 : 8;
+    ctx.fillText(label, w / 2, h / 2 + 1);
     ctx.restore();
   }
 
@@ -1142,29 +1197,161 @@
   }
 
   function drawTitleOverlay() {
-    ctx.fillStyle = 'rgba(3, 8, 18, 0.62)';
+    ctx.fillStyle = 'rgba(2, 7, 16, 0.58)';
     ctx.fillRect(0, 0, BASE_W, BASE_H);
 
-    drawPanel(290, 145, 700, 410, COLORS.cyan, 'rgba(5, 16, 36, 0.9)', 14);
+    drawPanel(295, 118, 690, 486, COLORS.cyan, 'rgba(4, 14, 32, 0.88)', 16);
+
+    // Subtle status pill
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.emerald;
+    ctx.fillText('● SYSTEM ONLINE  //  ENTROPY DEFENSE PROTOCOL', BASE_W / 2, 158);
+
+    // Main title
+    ctx.font = '900 48px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.shadowColor = COLORS.cyan;
+    ctx.shadowBlur = 28 + Math.sin(state.time * 3) * 6;
+    ctx.fillText('PASSWORD', BASE_W / 2, 222);
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = COLORS.blue;
+    ctx.shadowBlur = 20;
+    ctx.fillText('ARCHITECT', BASE_W / 2, 276);
+    ctx.shadowBlur = 0;
+
+    // Accent divider
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(420, 314);
+    ctx.lineTo(860, 314);
+    ctx.stroke();
+
+    // Menu buttons with spacing
+    drawButton('start', 465, 342, 350, 56, 'PLAY GAME', COLORS.cyan, false);
+    drawButton('instructions', 465, 414, 350, 52, 'INSTRUCTIONS', COLORS.blue, false);
+    drawButton('levels', 465, 482, 350, 52, 'LEVEL SELECTION', COLORS.emerald, false);
+
+    // Footer best score
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`HIGH SCORE: ${String(state.highScore).padStart(6, '0')}`, BASE_W / 2, 568);
+  }
+
+  function drawInstructionsOverlay() {
+    ctx.fillStyle = 'rgba(2, 7, 16, 0.72)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(250, 108, 780, 504, COLORS.blue, 'rgba(4, 14, 32, 0.92)', 16);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 46px "Orbitron", monospace';
+    ctx.font = '900 30px "Orbitron", monospace';
     ctx.fillStyle = COLORS.cyan;
     ctx.shadowColor = COLORS.cyan;
-    ctx.shadowBlur = 24;
-    ctx.fillText('PASSWORD', BASE_W / 2, 232);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('ARCHITECT', BASE_W / 2, 286);
+    ctx.shadowBlur = 16;
+    ctx.fillText('INSTRUCTIONS', BASE_W / 2, 158);
     ctx.shadowBlur = 0;
 
-    ctx.font = '500 15px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#8cc9ea';
-    ctx.fillText('Craft high-entropy keys to shield the cyber-vault.', BASE_W / 2, 344);
-    ctx.fillText('Type on your keyboard or click drifting hex tokens.', BASE_W / 2, 370);
-    ctx.fillText('Zap incoming threats & press ENTER to deploy.', BASE_W / 2, 396);
+    const items = [
+      { key: '01  BUILD YOUR PASSWORD', desc: 'Type directly on your keyboard or click floating hex character tokens.' },
+      { key: '02  MEET THE SECURITY SPEC', desc: 'Match length, case, digits, symbols, and entropy target in the left panel.' },
+      { key: '03  DEFEND THE VAULT CORE', desc: 'Click incoming red/magenta threat packets to zap them before impact.' },
+      { key: '04  DEPLOY ENCRYPTION', desc: 'Press ENTER / SPACE or click DEPLOY to unleash a shockwave & clear the layer.' },
+      { key: '05  CONTROLS', desc: 'BACKSPACE removes a char  •  ESC clears input  •  SFX button toggles audio.' },
+    ];
 
-    drawButton('start', 490, 444, 300, 56, 'INITIALIZE DEFENSE', COLORS.cyan, false);
+    ctx.textAlign = 'left';
+    let y = 218;
+    for (const item of items) {
+      ctx.font = '700 14px "Orbitron", monospace';
+      ctx.fillStyle = COLORS.emerald;
+      ctx.fillText(item.key, 306, y);
+      ctx.font = '400 13px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#cde6f7';
+      ctx.fillText(item.desc, 306, y + 24);
+      y += 62;
+    }
+
+    drawButton('back', 515, 536, 250, 48, 'BACK TO MENU', COLORS.cyan, false);
+  }
+
+  function drawLevelSelectOverlay() {
+    ctx.fillStyle = 'rgba(2, 7, 16, 0.72)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(220, 108, 840, 504, COLORS.emerald, 'rgba(4, 14, 32, 0.92)', 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 30px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.emerald;
+    ctx.shadowColor = COLORS.emerald;
+    ctx.shadowBlur = 16;
+    ctx.fillText('LEVEL SELECTION', BASE_W / 2, 158);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '400 13px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('Choose a security layer to begin defense.', BASE_W / 2, 192);
+
+    WAVES.forEach((spec, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const cx = 266 + col * 384;
+      const cy = 224 + row * 144;
+      const cw = 364;
+      const ch = 124;
+
+      const btnId = `level_${idx}`;
+      state.buttons[btnId] = { x: cx, y: cy, w: cw, h: ch };
+      const t = state.hoverAnim[btnId] || 0;
+      const accent = idx === 3 ? COLORS.emerald : idx === 2 ? COLORS.cyan : idx === 1 ? COLORS.blue : COLORS.amber;
+
+      ctx.save();
+      ctx.translate(cx + cw / 2, cy + ch / 2);
+      ctx.scale(1 + t * 0.025, 1 + t * 0.025);
+      ctx.translate(-cw / 2, -ch / 2);
+      ctx.beginPath();
+      ctx.roundRect(0, 0, cw, ch, 10);
+      ctx.fillStyle = `rgba(6, 20, 42, ${0.88 + t * 0.1})`;
+      ctx.fill();
+      ctx.lineWidth = 1.5 + t * 1.4;
+      ctx.strokeStyle = accent;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 8 + t * 20;
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.textAlign = 'left';
+      ctx.font = '700 14px "Orbitron", monospace';
+      ctx.fillStyle = accent;
+      ctx.fillText(spec.name, 20, 32);
+
+      const reqs = [
+        `LEN >= ${spec.minLen}`,
+        `ENTROPY >= ${spec.targetEntropy}b`,
+        spec.needUpper ? 'A-Z' : null,
+        spec.needLower ? 'a-z' : null,
+        spec.needDigit ? '0-9' : null,
+        spec.needSymbol ? '!@#' : null,
+      ]
+        .filter(Boolean)
+        .join('  •  ');
+
+      ctx.font = '500 12px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#dcefff';
+      ctx.fillText(reqs, 20, 68);
+
+      ctx.font = '600 11px "Orbitron", monospace';
+      ctx.fillStyle = t > 0.3 ? '#ffffff' : COLORS.muted;
+      ctx.fillText('CLICK TO LAUNCH →', 20, 98);
+      ctx.restore();
+    });
+
+    drawButton('back', 515, 536, 250, 48, 'BACK TO MENU', COLORS.cyan, false);
   }
 
   function drawGameOverOverlay() {
@@ -1276,6 +1463,8 @@
 
     if (state.mode === 'WAVE_CLEAR') drawWaveClearOverlay();
     if (state.mode === 'TITLE') drawTitleOverlay();
+    if (state.mode === 'INSTRUCTIONS') drawInstructionsOverlay();
+    if (state.mode === 'LEVEL_SELECT') drawLevelSelectOverlay();
     if (state.mode === 'GAME_OVER') drawGameOverOverlay();
 
     // Screen flash
