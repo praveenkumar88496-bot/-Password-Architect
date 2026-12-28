@@ -102,45 +102,48 @@
   const WAVES = [
     {
       name: 'LAYER 01 // PERIMETER',
-      targetEntropy: 36,
-      minLen: 6,
-      needUpper: false,
+      targetEntropy: 44,
+      minLen: 8,
+      needUpper: true,
       needLower: true,
       needDigit: true,
-      needSymbol: false,
+      needSymbol: true,
       threatSpeed: 48,
       spawnInterval: 2.3,
     },
     {
       name: 'LAYER 02 // FIREWALL',
-      targetEntropy: 52,
-      minLen: 8,
-      needUpper: true,
-      needLower: true,
-      needDigit: true,
-      needSymbol: false,
-      threatSpeed: 60,
-      spawnInterval: 1.9,
-    },
-    {
-      name: 'LAYER 03 // ZERO-TRUST',
-      targetEntropy: 68,
+      targetEntropy: 56,
       minLen: 10,
       needUpper: true,
       needLower: true,
       needDigit: true,
       needSymbol: true,
+      noRepeat: true,
+      threatSpeed: 60,
+      spawnInterval: 1.9,
+    },
+    {
+      name: 'LAYER 03 // ZERO-TRUST',
+      targetEntropy: 70,
+      minLen: 12,
+      needUpper: true,
+      needLower: true,
+      needDigit: true,
+      needSymbol: true,
+      noRepeat: true,
       threatSpeed: 72,
       spawnInterval: 1.65,
     },
     {
       name: 'LAYER 04 // QUANTUM VAULT',
       targetEntropy: 84,
-      minLen: 12,
+      minLen: 14,
       needUpper: true,
       needLower: true,
       needDigit: true,
       needSymbol: true,
+      noRepeat: true,
       threatSpeed: 84,
       spawnInterval: 1.45,
     },
@@ -1253,22 +1256,31 @@
     ctx.fillText('SECURITY SPEC', 42, 126);
 
     const rules = [
-      { label: `LENGTH >= ${spec.minLen} (${analysis.len})`, ok: analysis.len >= spec.minLen },
+      { label: `MIN ${spec.minLen} CHARS (${analysis.len})`, ok: analysis.len >= spec.minLen },
       { label: `ENTROPY >= ${spec.targetEntropy}b`, ok: analysis.entropy >= spec.targetEntropy },
       { label: 'LOWERCASE [a-z]', ok: !spec.needLower || analysis.hasLower, required: spec.needLower },
       { label: 'UPPERCASE [A-Z]', ok: !spec.needUpper || analysis.hasUpper, required: spec.needUpper },
-      { label: 'DIGIT     [0-9]', ok: !spec.needDigit || analysis.hasDigit, required: spec.needDigit },
-      { label: 'SYMBOL    [!@#]', ok: !spec.needSymbol || analysis.hasSymbol, required: spec.needSymbol },
+      { label: 'NUMBER    [0-9]', ok: !spec.needDigit || analysis.hasDigit, required: spec.needDigit },
+      { label: 'SPECIAL   [!@#]', ok: !spec.needSymbol || analysis.hasSymbol, required: spec.needSymbol },
     ];
+    if (spec.noRepeat) {
+      const noRepeatOk = analysis.len > 0 && new Set(state.password.split('')).size === analysis.len;
+      rules.push({ label: 'NO REPEATS', ok: noRepeatOk, required: true });
+    }
 
-    let ry = 164;
+    let ry = 160;
     ctx.font = '600 12px "JetBrains Mono", monospace';
     for (const r of rules) {
-      ctx.fillStyle = r.required === false ? COLORS.muted : r.ok ? COLORS.emerald : COLORS.danger;
-      ctx.fillText(r.ok ? '[✓]' : '[ ]', 42, ry);
-      ctx.fillStyle = r.required === false ? COLORS.muted : r.ok ? COLORS.text : '#b8d4ea';
-      ctx.fillText(r.label, 74, ry);
-      ry += 32;
+      const rowColor = r.ok ? COLORS.emerald : COLORS.danger;
+      ctx.fillStyle = r.ok ? 'rgba(0, 255, 170, 0.12)' : 'rgba(255, 51, 85, 0.08)';
+      ctx.beginPath();
+      ctx.roundRect(36, ry - 12, 214, 24, 5);
+      ctx.fill();
+      ctx.fillStyle = rowColor;
+      ctx.fillText(r.ok ? '✓' : '✗', 46, ry);
+      ctx.fillStyle = r.ok ? COLORS.emerald : '#ffd6de';
+      ctx.fillText(r.label, 68, ry);
+      ry += 30;
     }
 
     // Right Panel: Shield & Vault Status
