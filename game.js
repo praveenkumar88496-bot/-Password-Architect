@@ -179,6 +179,42 @@
     },
   ];
 
+  const LEVEL2_OBJECTIVES = [
+    {
+      label: 'OBJ 1/3: PERIMETER KEY',
+      minLen: 8,
+      targetEntropy: 44,
+      needLower: true,
+      needUpper: true,
+      needDigit: true,
+      needSymbol: true,
+      noRepeat: false,
+      blockerMult: 1.0,
+    },
+    {
+      label: 'OBJ 2/3: NO REPEATS',
+      minLen: 10,
+      targetEntropy: 56,
+      needLower: true,
+      needUpper: true,
+      needDigit: true,
+      needSymbol: true,
+      noRepeat: true,
+      blockerMult: 1.25,
+    },
+    {
+      label: 'OBJ 3/3: HARDENED CIPHER',
+      minLen: 12,
+      targetEntropy: 68,
+      needLower: true,
+      needUpper: true,
+      needDigit: true,
+      needSymbol: true,
+      noRepeat: true,
+      blockerMult: 1.5,
+    },
+  ];
+
   function getWaveSpec(waveIndex) {
     if (waveIndex === 0) {
       const obj = TRAINING_OBJECTIVES[Math.min(state.trainingObj, TRAINING_OBJECTIVES.length - 1)];
@@ -186,6 +222,14 @@
         ...WAVES[0],
         ...obj,
         name: `LAYER 01 // ${obj.label}`,
+      };
+    }
+    if (waveIndex === 1) {
+      const obj = LEVEL2_OBJECTIVES[Math.min(state.level2Obj, LEVEL2_OBJECTIVES.length - 1)];
+      return {
+        ...WAVES[1],
+        ...obj,
+        name: `LAYER 02 // ${obj.label}`,
       };
     }
     if (waveIndex < WAVES.length) return WAVES[waveIndex];
@@ -289,6 +333,7 @@
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
     wave: 0,
     trainingObj: 0,
+    level2Obj: 0,
     waveTimer: 0,
     shield: 100,
     maxShield: 100,
@@ -469,6 +514,7 @@
     state.elapsedTime = 0;
     state.wave = startWave;
     state.trainingObj = 0;
+    state.level2Obj = 0;
     state.shield = state.maxShield;
     state.password = '';
     state.maxEntropySeen = 0;
@@ -597,6 +643,19 @@
       } else if (state.wave === 0) {
         state.l1CompleteAnim = 0;
         state.mode = 'LEVEL1_COMPLETE';
+        audio.waveClear();
+      } else if (state.wave === 1 && state.level2Obj < LEVEL2_OBJECTIVES.length - 1) {
+        const doneNum = state.level2Obj + 1;
+        state.level2Obj += 1;
+        state.password = '';
+        state.levelTimer = Math.min(90, state.levelTimer + 25);
+        state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+        const mult = LEVEL2_OBJECTIVES[state.level2Obj].blockerMult;
+        state.blockers.forEach((b) => {
+          b.vx = Math.sign(b.vx) * Math.min(260, Math.abs(b.vx) * (mult / LEVEL2_OBJECTIVES[doneNum - 1].blockerMult));
+          b.vy = Math.sign(b.vy) * Math.min(240, Math.abs(b.vy) * (mult / LEVEL2_OBJECTIVES[doneNum - 1].blockerMult));
+        });
+        spawnFloatingText(state.coreX, state.coreY - 96, `L2 OBJ ${doneNum}/3 COMPLETE! +25s  +${bonus}${perfectTag}`, COLORS.emerald, 18);
         audio.waveClear();
       } else {
         state.mode = 'WAVE_CLEAR';
