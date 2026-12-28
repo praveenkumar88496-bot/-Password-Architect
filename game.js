@@ -666,6 +666,14 @@
         } else if (id === 'del_char') {
           if (state.password.length > 0) {
             state.password = state.password.slice(0, -1);
+            const spec = getWaveSpec(state.wave);
+            state.prevChecks = {
+              len: state.password.length >= spec.minLen,
+              upper: !spec.needUpper || /[A-Z]/.test(state.password),
+              lower: !spec.needLower || /[a-z]/.test(state.password),
+              digit: !spec.needDigit || /[0-9]/.test(state.password),
+              symbol: !spec.needSymbol || /[^a-zA-Z0-9]/.test(state.password),
+            };
             audio.key();
           }
         } else if (id === 'clear') clearPassword();
