@@ -101,7 +101,19 @@
   // --- Wave Blueprints ---
   const WAVES = [
     {
-      name: 'LAYER 01 // PERIMETER',
+      name: 'LAYER 01 // TRAINING',
+      training: true,
+      targetEntropy: 28,
+      minLen: 6,
+      needUpper: false,
+      needLower: true,
+      needDigit: true,
+      needSymbol: false,
+      threatSpeed: 0,
+      spawnInterval: 999,
+    },
+    {
+      name: 'LAYER 02 // PERIMETER',
       targetEntropy: 44,
       minLen: 8,
       needUpper: true,
@@ -112,7 +124,7 @@
       spawnInterval: 2.3,
     },
     {
-      name: 'LAYER 02 // FIREWALL',
+      name: 'LAYER 03 // FIREWALL',
       targetEntropy: 56,
       minLen: 10,
       needUpper: true,
@@ -124,21 +136,9 @@
       spawnInterval: 1.9,
     },
     {
-      name: 'LAYER 03 // ZERO-TRUST',
-      targetEntropy: 70,
-      minLen: 12,
-      needUpper: true,
-      needLower: true,
-      needDigit: true,
-      needSymbol: true,
-      noRepeat: true,
-      threatSpeed: 72,
-      spawnInterval: 1.65,
-    },
-    {
       name: 'LAYER 04 // QUANTUM VAULT',
       targetEntropy: 84,
-      minLen: 14,
+      minLen: 12,
       needUpper: true,
       needLower: true,
       needDigit: true,
@@ -784,11 +784,13 @@
       state.tokenTimer = 1.65;
     }
 
-    // Spawn threats
-    state.spawnTimer -= dt;
-    if (state.spawnTimer <= 0) {
-      spawnThreat();
-      state.spawnTimer = spec.spawnInterval;
+    // Spawn threats (disabled during beginner training level)
+    if (!spec.training) {
+      state.spawnTimer -= dt;
+      if (state.spawnTimer <= 0) {
+        spawnThreat();
+        state.spawnTimer = spec.spawnInterval;
+      }
     }
 
     // Update tokens
@@ -1158,9 +1160,9 @@
     ctx.font = '600 10px "Orbitron", monospace';
     ctx.fillStyle = COLORS.muted;
     ctx.fillText('TIMER', 404, 32);
-    ctx.font = '700 20px "JetBrains Mono", monospace';
-    ctx.fillStyle = COLORS.amber;
-    ctx.fillText(timerStr, 404, 54);
+    ctx.font = '700 17px "JetBrains Mono", monospace';
+    ctx.fillStyle = spec.training ? COLORS.emerald : COLORS.amber;
+    ctx.fillText(spec.training ? '∞ FREE' : timerStr, 404, 54);
     drawHudDivider(516);
 
     // 4. PASSWORD STRENGTH
@@ -1227,6 +1229,27 @@
 
     // Audio toggle on far right
     drawButton('mute', 1152, 30, 88, 36, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
+
+    // Beginner-friendly on-screen coaching banner for Level 1 Training
+    if (spec.training) {
+      let tip = 'STEP 1: Click LOWER [a-z] below or type lowercase letters';
+      if (analysis.hasLower && !analysis.hasDigit) {
+        tip = 'STEP 2: Great! Now click NUM [0-9] and add a number';
+      } else if (analysis.hasLower && analysis.hasDigit && analysis.len < spec.minLen) {
+        tip = `STEP 3: Keep going — add ${spec.minLen - analysis.len} more character(s)`;
+      } else if (analysis.len >= spec.minLen && analysis.entropy < spec.targetEntropy) {
+        tip = 'STEP 4: Almost there! Add more variety to reach 28 bits';
+      } else if (progressPct === 100) {
+        tip = 'READY! Click DEPLOY or press ENTER to complete training';
+      }
+
+      drawPanel(310, 102, 660, 44, progressPct === 100 ? COLORS.emerald : COLORS.cyan, 'rgba(4, 16, 36, 0.9)', 8);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 13px "JetBrains Mono", monospace';
+      ctx.fillStyle = progressPct === 100 ? COLORS.emerald : COLORS.text;
+      ctx.fillText(tip, BASE_W / 2, 124);
+    }
 
     // Left Panel: Blueprint Requirements
     drawPanel(24, 98, 238, 280);
