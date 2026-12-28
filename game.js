@@ -862,6 +862,20 @@
     for (const [id, rect] of Object.entries(state.buttons)) {
       if (p.x >= rect.x && p.x <= rect.x + rect.w && p.y >= rect.y && p.y <= rect.y + rect.h) {
         if (id === 'start' || id === 'restart') startGame(0);
+        else if (id === 'replay_level') {
+          if (state.wave === 0) startGame(0);
+          else if (state.wave === 1) {
+            state.shield = state.maxShield;
+            state.password = '';
+            state.objMistakes = 0;
+            state.level2Obj = 0;
+            state.tokens = [];
+            state.threats = [];
+            launchLevel2();
+          } else {
+            startGame(state.wave);
+          }
+        }
         else if (id === 'instructions') {
           audio.key();
           state.mode = 'INSTRUCTIONS';
@@ -1967,8 +1981,9 @@
     ctx.fillStyle = COLORS.emerald;
     ctx.fillText(`MAX ENTROPY : ${state.maxEntropySeen} BITS  |  LAYER ${state.wave + 1}`, BASE_W / 2, 380);
 
-    drawButton('restart', 395, 434, 230, 52, 'REBOOT SYSTEM', COLORS.cyan, false);
-    drawButton('back', 655, 434, 230, 52, 'MAIN MENU', COLORS.muted, false);
+    drawButton('restart', 358, 434, 176, 52, 'RESTART', COLORS.cyan, false);
+    drawButton('replay_level', 550, 434, 180, 52, 'REPLAY LEVEL', COLORS.emerald, false);
+    drawButton('back', 746, 434, 176, 52, 'MAIN MENU', COLORS.muted, false);
   }
 
   function drawLevel1CompleteOverlay() {
