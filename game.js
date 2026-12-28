@@ -507,14 +507,17 @@
     const spec = getWaveSpec(state.wave);
     const analysis = analyzePassword(state.password);
 
-    const rulesOk =
-      analysis.len >= spec.minLen &&
-      (!spec.needUpper || analysis.hasUpper) &&
-      (!spec.needLower || analysis.hasLower) &&
-      (!spec.needDigit || analysis.hasDigit) &&
-      (!spec.needSymbol || analysis.hasSymbol);
+    const noRepeatOk = !spec.noRepeat || (analysis.len > 0 && new Set(state.password.split('')).size === analysis.len);
+    const missing = [];
+    if (analysis.len < spec.minLen) missing.push(`MIN ${spec.minLen} CHARS`);
+    if (spec.needLower && !analysis.hasLower) missing.push('LOWERCASE');
+    if (spec.needUpper && !analysis.hasUpper) missing.push('UPPERCASE');
+    if (spec.needDigit && !analysis.hasDigit) missing.push('NUMBER');
+    if (spec.needSymbol && !analysis.hasSymbol) missing.push('SYMBOL');
+    if (spec.noRepeat && !noRepeatOk) missing.push('NO REPEATS');
+    if (analysis.entropy < spec.targetEntropy) missing.push(`ENTROPY ${spec.targetEntropy}b`);
 
-    if (rulesOk && analysis.entropy >= spec.targetEntropy) {
+    if (missing.length === 0) {
       // Success! Massive Encryption Shockwave & Wave Clear
       const bonus = analysis.entropy * 10 + Math.round(state.shield * 3);
       state.score += bonus;
@@ -535,37 +538,14 @@
       state.shield = Math.min(state.maxShield, state.shield + 20);
       state.mode = 'WAVE_CLEAR';
       state.waveTimer = 2.1;
-      spawnFloatingText(state.coreX, state.coreY - 96, `ENCRYPTED! +${bonus}`, COLORS.emerald, 24);
+      spawnFloatingText(state.coreX, state.coreY - 96, `ALL RULES MET! +${bonus}`, COLORS.emerald, 22);
       audio.waveClear();
     } else {
-      // Partial pulse if at least 4 chars
-      if (analysis.len >= 4) {
-        const radius = 140 + analysis.entropy * 3.2;
-        spawnShockwave(state.coreX, state.coreY, radius, COLORS.amber, 4);
-        let cleared = 0;
-        state.threats.forEach((t) => {
-          if (Math.hypot(t.x - state.coreX, t.y - state.coreY) <= radius) {
-            t.hp -= 1;
-            if (t.hp <= 0) {
-              cleared++;
-              state.score += 35;
-              spawnParticles(t.x, t.y, COLORS.amber, 14, 170);
-            }
-          }
-        });
-        state.threats = state.threats.filter((t) => t.hp > 0);
-        spawnFloatingText(
-          state.coreX,
-          state.coreY - 88,
-          cleared > 0 ? `PARTIAL PULSE (${cleared} HIT)` : 'SPEC NOT MET YET',
-          COLORS.amber,
-          15
-        );
-        audio.pulse();
-      } else {
-        audio.error();
-        spawnFloatingText(state.coreX, state.coreY - 88, 'TYPE OR CLICK TOKENS', COLORS.danger, 15);
-      }
+      // Prevent invalid password submission and show what is missing
+      audio.error();
+      state.shake = 5;
+      const preview = missing.slice(0, 2).join(', ') + (missing.length > 2 ? ` +${missing.length - 2}` : '');
+      spawnFloatingText(state.coreX, state.coreY - 88, `INVALID: ${preview}`, COLORS.danger, 15);
     }
   }
 
