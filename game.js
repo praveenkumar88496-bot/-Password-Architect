@@ -230,6 +230,13 @@
     }
   }
 
+  const PALETTES = {
+    UPPER: { label: 'UPPER', chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), color: COLORS.cyan },
+    LOWER: { label: 'LOWER', chars: 'abcdefghijklmnopqrstuvwxyz'.split(''), color: COLORS.blue },
+    NUM: { label: 'NUM', chars: '0123456789'.split(''), color: COLORS.amber },
+    SYM: { label: 'SYM', chars: '!@#$%^&*()-_=+[]{}?'.split(''), color: COLORS.magenta },
+  };
+
   // --- Game state ---
   const state = {
     mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | PLAYING | WAVE_CLEAR | GAME_OVER
@@ -244,6 +251,8 @@
     password: '',
     maxPasswordLen: 20,
     maxEntropySeen: 0,
+    paletteTab: 'UPPER',
+    selectedChar: 'A',
     combo: 0,
     spawnTimer: 1.0,
     tokenTimer: 0.6,
@@ -652,8 +661,26 @@
           const idx = Number(id.replace('level_', ''));
           startGame(idx);
         } else if (id === 'deploy') deployPassword();
-        else if (id === 'clear') clearPassword();
-        else if (id === 'mute') audio.muted = !audio.muted;
+        else if (id === 'add_char') {
+          appendChar(state.selectedChar, state.coreX, 530, false);
+        } else if (id === 'del_char') {
+          if (state.password.length > 0) {
+            state.password = state.password.slice(0, -1);
+            audio.key();
+          }
+        } else if (id === 'clear') clearPassword();
+        else if (id.startsWith('tab_')) {
+          const tabKey = id.replace('tab_', '');
+          if (PALETTES[tabKey]) {
+            state.paletteTab = tabKey;
+            state.selectedChar = PALETTES[tabKey].chars[0];
+            audio.key();
+          }
+        } else if (id.startsWith('char_')) {
+          const ch = id.slice(5);
+          state.selectedChar = ch;
+          appendChar(ch, p.x, p.y, false);
+        } else if (id === 'mute') audio.muted = !audio.muted;
         return;
       }
     }
@@ -1266,40 +1293,76 @@
     ctx.fillText('• Click red threats to zap', 1036, 316);
     ctx.fillText('• ENTER/SPACE to deploy', 1036, 338);
 
-    // Bottom Panel: Interactive Password Console
-    drawPanel(200, 548, 880, 140, analysis.color);
+    // --- Bottom Center Panel: Interactive Password Construction Interface ---
+    drawPanel(180, 492, 920, 212, analysis.color, 'rgba(4, 13, 28, 0.92)', 12);
+
+    // Header row + character-set tabs
     ctx.textAlign = 'left';
     ctx.font = '700 12px "Orbitron", monospace';
     ctx.fillStyle = COLORS.cyan;
-    ctx.fillText('ACTIVE PASSWORD BLUEPRINT', 226, 574);
+    ctx.fillText('PASSWORD BUILDER', 202, 518);
 
-    // Input box
-    ctx.fillStyle = 'rgba(2, 8, 20, 0.9)';
-    ctx.fillRect(224, 592, 626, 54);
+    const tabKeys = ['UPPER', 'LOWER', 'NUM', 'SYM'];
+    let tx = 416;
+    for (const tk of tabKeys) {
+      const pal = PALETTES[tk];
+      const active = state.paletteTab === tk;
+      drawButton(`tab_${tk}`, tx, 502, 96, 28, pal.label, pal.color, active);
+      tx += 104;
+    }
+
+    ctx.textAlign = 'right';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`${state.password.length} / ${state.maxPasswordLen} CHARS`, 1076, 516);
+
+    // Central Password Field
+    ctx.fillStyle = 'rgba(2, 8, 20, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(200, 538, 520, 46, 6);
+    ctx.fill();
     ctx.strokeStyle = analysis.color;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(224, 592, 626, 54);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
-    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.font = '700 22px "JetBrains Mono", monospace';
     ctx.fillStyle = '#ffffff';
     ctx.textBaseline = 'middle';
     const displayPwd = state.password || '';
     const cursor = Math.floor(state.time * 2) % 2 === 0 ? '▌' : '';
-    ctx.fillText(displayPwd + cursor, 240, 620);
+    ctx.fillText(displayPwd + cursor, 216, 562);
 
     if (!displayPwd) {
-      ctx.font = '400 15px "JetBrains Mono", monospace';
+      ctx.font = '400 13px "JetBrains Mono", monospace';
       ctx.fillStyle = 'rgba(108, 149, 184, 0.65)';
-      ctx.fillText('Type a password or click floating hex tokens...', 258, 620);
+      ctx.fillText('Empty password — click characters below or type...', 236, 562);
     }
 
-    drawButton('deploy', 868, 592, 186, 54, 'DEPLOY [↵]', analysis.entropy >= spec.targetEntropy ? COLORS.emerald : COLORS.cyan, false);
-    drawButton('clear', 224, 656, 120, 22, 'CLEAR [ESC]', COLORS.muted);
+    // Action Buttons: ADD | DELETE | CLEAR | DEPLOY
+    drawButton('add_char', 732, 538, 86, 46, `ADD [${state.selectedChar}]`, COLORS.emerald, false);
+    drawButton('del_char', 826, 538, 76, 46, 'DEL ⌫', COLORS.amber, false);
+    drawButton('clear', 910, 538, 76, 46, 'CLEAR', COLORS.danger, false);
+    drawButton('deploy', 994, 538, 88, 46, 'DEPLOY', analysis.entropy >= spec.targetEntropy ? COLORS.emerald : COLORS.cyan, false);
 
-    ctx.textAlign = 'right';
-    ctx.font = '400 11px "JetBrains Mono", monospace';
-    ctx.fillStyle = COLORS.muted;
-    ctx.fillText(`${state.password.length} / ${state.maxPasswordLen} CHARS`, 850, 668);
+    // Selectable Character Palette Grid
+    const activePal = PALETTES[state.paletteTab];
+    const chars = activePal.chars;
+    const cols = Math.min(13, chars.length);
+    const gap = 6;
+    const btnW = Math.floor((880 - gap * (cols - 1)) / cols);
+    const btnH = chars.length > 13 ? 34 : 42;
+    const startX = 200;
+    const startY = 602;
+
+    chars.forEach((ch, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const bx = startX + col * (btnW + gap);
+      const by = startY + row * (btnH + 6);
+      const isSelected = state.selectedChar === ch;
+      drawButton(`char_${ch}`, bx, by, btnW, btnH, ch, isSelected ? COLORS.emerald : activePal.color, isSelected);
+    });
   }
 
   function drawTitleOverlay() {
