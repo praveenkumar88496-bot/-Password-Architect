@@ -592,9 +592,11 @@
         audio.waveClear();
       }
     } else {
-      // Prevent invalid password submission and show what is missing
+      // Prevent invalid password submission and show red warning feedback
       audio.error();
-      state.shake = 5;
+      state.shake = 7;
+      state.flashAlpha = 0.22;
+      state.flashColor = COLORS.danger;
       const preview = missing.slice(0, 2).join(', ') + (missing.length > 2 ? ` +${missing.length - 2}` : '');
       spawnFloatingText(state.coreX, state.coreY - 88, `INVALID: ${preview}`, COLORS.danger, 15);
     }
@@ -1281,20 +1283,35 @@
     // Audio toggle on far right
     drawButton('mute', 1152, 30, 88, 36, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
 
-    // Beginner-friendly on-screen coaching banner for Level 1 Training
+    // Beginner-friendly on-screen coaching banner & helpful hints for Level 1 Training
     if (spec.training) {
-      let tip = 'STEP 1: Click LOWER [a-z] below or type lowercase letters';
-      if (analysis.hasLower && !analysis.hasDigit) {
-        tip = 'STEP 2: Great! Now click NUM [0-9] and add a number';
-      } else if (analysis.hasLower && analysis.hasDigit && analysis.len < spec.minLen) {
-        tip = `STEP 3: Keep going — add ${spec.minLen - analysis.len} more character(s)`;
-      } else if (analysis.len >= spec.minLen && analysis.entropy < spec.targetEntropy) {
-        tip = 'STEP 4: Almost there! Add more variety to reach 28 bits';
+      let tip = 'HINT: Click LOWER [a-z] below or type lowercase letters';
+      if (spec.needLower && !analysis.hasLower) {
+        tip = 'HINT: Add at least one lowercase letter (a-z)';
+      } else if (spec.needUpper && !analysis.hasUpper) {
+        tip = 'HINT: Switch to UPPER [A-Z] and add a capital letter';
+      } else if (spec.needDigit && !analysis.hasDigit) {
+        tip = 'HINT: Switch to NUM [0-9] and add a number';
+      } else if (spec.needSymbol && !analysis.hasSymbol) {
+        tip = 'HINT: Switch to SYM [!@#] and add a special character';
+      } else if (analysis.len < spec.minLen) {
+        tip = `HINT: Add ${spec.minLen - analysis.len} more character(s) to reach ${spec.minLen}`;
+      } else if (analysis.entropy < spec.targetEntropy) {
+        tip = `HINT: Add more variety to reach ${spec.targetEntropy} bits of entropy`;
       } else if (progressPct === 100) {
-        tip = 'READY! Click DEPLOY or press ENTER to complete training';
+        tip = '✓ READY! Click DEPLOY or press ENTER to complete objective';
       }
 
-      drawPanel(310, 102, 660, 44, progressPct === 100 ? COLORS.emerald : COLORS.cyan, 'rgba(4, 16, 36, 0.9)', 8);
+      const glowPulse = progressPct === 100 ? 0.85 + Math.sin(state.time * 6) * 0.15 : 0.9;
+      drawPanel(
+        290,
+        102,
+        700,
+        44,
+        progressPct === 100 ? COLORS.emerald : COLORS.cyan,
+        `rgba(4, 16, 36, ${glowPulse})`,
+        8
+      );
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '600 13px "JetBrains Mono", monospace';
