@@ -280,9 +280,10 @@
 
   // --- Game state ---
   const state = {
-    mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | PLAYING | WAVE_CLEAR | GAME_OVER
+    mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | LEVEL1_COMPLETE | PLAYING | WAVE_CLEAR | GAME_OVER
     time: 0,
     elapsedTime: 0,
+    l1CompleteAnim: 0,
     score: 0,
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
     wave: 0,
@@ -582,13 +583,17 @@
       state.shield = Math.min(state.maxShield, state.shield + 20);
 
       const perfectTag = perfectBonus > 0 ? ' (NO MISTAKES!)' : '';
-      // Advance Level 1 sub-objectives before moving to Layer 02
+      // Advance Level 1 sub-objectives, then show dedicated Level 1 Completion screen
       if (state.wave === 0 && state.trainingObj < TRAINING_OBJECTIVES.length - 1) {
         const doneNum = state.trainingObj + 1;
         state.trainingObj += 1;
         state.password = '';
         state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
         spawnFloatingText(state.coreX, state.coreY - 96, `OBJECTIVE ${doneNum}/3 COMPLETE! +${bonus}${perfectTag}`, COLORS.emerald, 19);
+        audio.waveClear();
+      } else if (state.wave === 0) {
+        state.l1CompleteAnim = 0;
+        state.mode = 'LEVEL1_COMPLETE';
         audio.waveClear();
       } else {
         state.mode = 'WAVE_CLEAR';
@@ -608,6 +613,21 @@
     }
   }
 
+  function continueToLevel2() {
+    audio.unlock();
+    state.mode = 'PLAYING';
+    state.wave = 1;
+    state.password = '';
+    state.objMistakes = 0;
+    state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+    state.tokens = [];
+    state.threats = [];
+    state.spawnTimer = 1.1;
+    for (let i = 0; i < 4; i++) spawnToken();
+    spawnShockwave(state.coreX, state.coreY, 320, COLORS.cyan, 4);
+    audio.pulse();
+  }
+
   function clearPassword() {
     state.password = '';
     state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
@@ -620,6 +640,14 @@
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         startGame(0);
+      }
+      return;
+    }
+
+    if (state.mode === 'LEVEL1_COMPLETE') {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        continueToLevel2();
       }
       return;
     }
@@ -699,6 +727,8 @@
         } else if (id === 'back') {
           audio.key();
           state.mode = 'TITLE';
+        } else if (id === 'continue_l2') {
+          continueToLevel2();
         } else if (id.startsWith('level_')) {
           const idx = Number(id.replace('level_', ''));
           startGame(idx);
@@ -815,6 +845,11 @@
       ft.y += ft.vy * dt;
       ft.life -= dt * 0.9;
       if (ft.life <= 0) state.floatingTexts.splice(i, 1);
+    }
+
+    if (state.mode === 'LEVEL1_COMPLETE') {
+      state.l1CompleteAnim = Math.min(1, state.l1CompleteAnim + dt * 2.8);
+      return;
     }
 
     if (state.mode === 'WAVE_CLEAR') {
@@ -1646,6 +1681,57 @@
     drawButton('restart', 490, 428, 300, 54, 'REBOOT SYSTEM', COLORS.cyan, false);
   }
 
+  function drawLevel1CompleteOverlay() {
+    const t = state.l1CompleteAnim;
+    const ease = 1 - Math.pow(1 - t, 3);
+
+    ctx.save();
+    ctx.globalAlpha = ease;
+    ctx.fillStyle = 'rgba(2, 12, 18, 0.78)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    ctx.translate(BASE_W / 2, BASE_H / 2);
+    const scale = 0.9 + 0.1 * ease;
+    ctx.scale(scale, scale);
+    ctx.translate(-BASE_W / 2, -BASE_H / 2);
+
+    drawPanel(290, 126, 700, 468, COLORS.emerald, 'rgba(4, 18, 30, 0.94)', 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText('● LEVEL 01 // TRAINING PROTOCOL CLEARED', BASE_W / 2, 168);
+
+    ctx.font = '900 36px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.emerald;
+    ctx.shadowColor = COLORS.emerald;
+    ctx.shadowBlur = 22;
+    ctx.fillText('CONGRATULATIONS!', BASE_W / 2, 214);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '600 15px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.text;
+    ctx.fillText(`FINAL SCORE: ${state.score}   |   BEST: ${state.highScore}`, BASE_W / 2, 260);
+
+    // Completed objectives list
+    ctx.textAlign = 'left';
+    let oy = 310;
+    TRAINING_OBJECTIVES.forEach((obj) => {
+      ctx.fillStyle = 'rgba(0, 255, 170, 0.12)';
+      ctx.beginPath();
+      ctx.roundRect(356, oy - 15, 568, 32, 6);
+      ctx.fill();
+      ctx.font = '700 13px "JetBrains Mono", monospace';
+      ctx.fillStyle = COLORS.emerald;
+      ctx.fillText(`✓  ${obj.label}  —  COMPLETED`, 378, oy + 1);
+      oy += 44;
+    });
+
+    drawButton('continue_l2', 455, 474, 370, 56, 'CONTINUE TO LEVEL 2 →', COLORS.emerald, false);
+    ctx.restore();
+  }
+
   function drawWaveClearOverlay() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1728,6 +1814,7 @@
     }
 
     if (state.mode === 'WAVE_CLEAR') drawWaveClearOverlay();
+    if (state.mode === 'LEVEL1_COMPLETE') drawLevel1CompleteOverlay();
     if (state.mode === 'TITLE') drawTitleOverlay();
     if (state.mode === 'INSTRUCTIONS') drawInstructionsOverlay();
     if (state.mode === 'LEVEL_SELECT') drawLevelSelectOverlay();
