@@ -534,6 +534,22 @@
   }
 
   function appendChar(ch, sourceX = state.coreX, sourceY = 580, isToken = false) {
+    if (state.mode === 'PLAYING' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      state.mode = 'PAUSED';
+      audio.key();
+      return;
+    }
+
+    if (state.mode === 'PAUSED') {
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        e.preventDefault();
+        state.mode = 'PLAYING';
+        audio.key();
+      }
+      return;
+    }
+
     if (state.mode !== 'PLAYING') return;
     if (state.password.length >= state.maxPasswordLen) {
       audio.error();
@@ -595,6 +611,22 @@
   }
 
   function deployPassword() {
+    if (state.mode === 'PLAYING' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      state.mode = 'PAUSED';
+      audio.key();
+      return;
+    }
+
+    if (state.mode === 'PAUSED') {
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        e.preventDefault();
+        state.mode = 'PLAYING';
+        audio.key();
+      }
+      return;
+    }
+
     if (state.mode !== 'PLAYING') return;
     const spec = getWaveSpec(state.wave);
     const analysis = analyzePassword(state.password);
@@ -750,6 +782,22 @@
       return;
     }
 
+    if (state.mode === 'PLAYING' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      state.mode = 'PAUSED';
+      audio.key();
+      return;
+    }
+
+    if (state.mode === 'PAUSED') {
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        e.preventDefault();
+        state.mode = 'PLAYING';
+        audio.key();
+      }
+      return;
+    }
+
     if (state.mode !== 'PLAYING') return;
 
     audio.unlock();
@@ -852,9 +900,31 @@
           const ch = id.slice(5);
           state.selectedChar = ch;
           appendChar(ch, p.x, p.y, false);
+        } else if (id === 'pause') {
+          audio.key();
+          state.mode = state.mode === 'PAUSED' ? 'PLAYING' : 'PAUSED';
+        } else if (id === 'resume') {
+          audio.key();
+          state.mode = 'PLAYING';
         } else if (id === 'mute') audio.muted = !audio.muted;
         return;
       }
+    }
+
+    if (state.mode === 'PLAYING' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      state.mode = 'PAUSED';
+      audio.key();
+      return;
+    }
+
+    if (state.mode === 'PAUSED') {
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        e.preventDefault();
+        state.mode = 'PLAYING';
+        audio.key();
+      }
+      return;
     }
 
     if (state.mode !== 'PLAYING') return;
@@ -954,6 +1024,22 @@
         state.tokens = [];
         for (let i = 0; i < 4; i++) spawnToken();
         spawnShockwave(state.coreX, state.coreY, 260, COLORS.cyan, 4);
+      }
+      return;
+    }
+
+    if (state.mode === 'PLAYING' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      state.mode = 'PAUSED';
+      audio.key();
+      return;
+    }
+
+    if (state.mode === 'PAUSED') {
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        e.preventDefault();
+        state.mode = 'PLAYING';
+        audio.key();
       }
       return;
     }
@@ -1477,8 +1563,9 @@
     ctx.roundRect(838, 46, 288, 14, 4);
     ctx.stroke();
 
-    // Audio toggle on far right
-    drawButton('mute', 1152, 30, 88, 36, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
+    // Audio & Pause buttons on far right
+    drawButton('pause', 1142, 30, 56, 36, state.mode === 'PAUSED' ? '▶' : 'II', COLORS.amber);
+    drawButton('mute', 1204, 30, 44, 36, audio.muted ? '✕' : '♪', audio.muted ? COLORS.muted : COLORS.cyan);
 
     // Beginner-friendly on-screen coaching banner & helpful hints for Level 1 Training
     if (spec.training) {
@@ -1932,6 +2019,24 @@
     drawButton('launch_l2', 465, 506, 350, 54, 'START LEVEL 2 →', COLORS.cyan, false);
   }
 
+  function drawPausedOverlay() {
+    ctx.fillStyle = 'rgba(2, 7, 16, 0.72)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    drawPanel(410, 220, 460, 250, COLORS.amber, 'rgba(6, 16, 34, 0.94)', 14);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 34px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.amber;
+    ctx.shadowColor = COLORS.amber;
+    ctx.shadowBlur = 18;
+    ctx.fillText('PAUSED', BASE_W / 2, 286);
+    ctx.shadowBlur = 0;
+    ctx.font = '500 13px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('Countdown timer & threats are paused.', BASE_W / 2, 330);
+    drawButton('resume', 505, 376, 270, 50, 'RESUME [P]', COLORS.cyan, false);
+  }
+
   function drawWaveClearOverlay() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2010,10 +2115,11 @@
       ctx.restore();
     }
 
-    if (state.mode === 'PLAYING' || state.mode === 'WAVE_CLEAR') {
+    if (state.mode === 'PLAYING' || state.mode === 'PAUSED' || state.mode === 'WAVE_CLEAR') {
       drawHUD(analysis);
     }
 
+    if (state.mode === 'PAUSED') drawPausedOverlay();
     if (state.mode === 'WAVE_CLEAR') drawWaveClearOverlay();
     if (state.mode === 'LEVEL1_COMPLETE') drawLevel1CompleteOverlay();
     if (state.mode === 'LEVEL2_INTRO') drawLevel2IntroOverlay();
