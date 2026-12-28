@@ -726,6 +726,7 @@
       { x: 760, y: 420, w: 96, h: 18, vx: -175, vy: 0, minX: 290, maxX: 900, color: COLORS.amber, label: 'FW-H2' },
       { x: 340, y: 210, w: 18, h: 86, vx: 0, vy: 115, minY: 110, maxY: 385, color: COLORS.danger, label: 'V1' },
       { x: 922, y: 260, w: 18, h: 86, vx: 0, vy: -155, minY: 110, maxY: 385, color: COLORS.cyan, label: 'V2' },
+      { x: 590, y: 265, w: 72, h: 16, vx: 145, vy: 0, minX: 330, maxX: 880, waveY: 265, waveAmp: 58, waveFreq: 2.6, color: COLORS.emerald, label: 'SIN-1' },
     ];
   }
 
@@ -1092,9 +1093,13 @@
     if (!spec.training && state.blockers.length > 0) {
       for (const b of state.blockers) {
         b.x += b.vx * dt;
-        b.y += b.vy * dt;
+        if (b.waveY !== undefined) {
+          b.y = b.waveY + Math.sin(state.time * b.waveFreq) * b.waveAmp;
+        } else {
+          b.y += b.vy * dt;
+        }
         if (b.vx !== 0 && (b.x <= b.minX || b.x >= b.maxX)) b.vx *= -1;
-        if (b.vy !== 0 && (b.y <= b.minY || b.y >= b.maxY)) b.vy *= -1;
+        if (b.vy !== 0 && b.waveY === undefined && (b.y <= b.minY || b.y >= b.maxY)) b.vy *= -1;
 
         // Circle-AABB collision with player's cursor drone (radius 10)
         const pr = 10;
