@@ -149,7 +149,45 @@
     },
   ];
 
+  const TRAINING_OBJECTIVES = [
+    {
+      label: 'OBJ 1/3: LOWERCASE + NUMBER',
+      minLen: 6,
+      targetEntropy: 26,
+      needLower: true,
+      needUpper: false,
+      needDigit: true,
+      needSymbol: false,
+    },
+    {
+      label: 'OBJ 2/3: ADD UPPERCASE [A-Z]',
+      minLen: 7,
+      targetEntropy: 34,
+      needLower: true,
+      needUpper: true,
+      needDigit: true,
+      needSymbol: false,
+    },
+    {
+      label: 'OBJ 3/3: ADD SPECIAL [!@#]',
+      minLen: 8,
+      targetEntropy: 42,
+      needLower: true,
+      needUpper: true,
+      needDigit: true,
+      needSymbol: true,
+    },
+  ];
+
   function getWaveSpec(waveIndex) {
+    if (waveIndex === 0) {
+      const obj = TRAINING_OBJECTIVES[Math.min(state.trainingObj, TRAINING_OBJECTIVES.length - 1)];
+      return {
+        ...WAVES[0],
+        ...obj,
+        name: `LAYER 01 // ${obj.label}`,
+      };
+    }
     if (waveIndex < WAVES.length) return WAVES[waveIndex];
     const extra = waveIndex - WAVES.length + 1;
     return {
@@ -248,6 +286,7 @@
     score: 0,
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
     wave: 0,
+    trainingObj: 0,
     waveTimer: 0,
     shield: 100,
     maxShield: 100,
@@ -424,6 +463,7 @@
     state.score = 0;
     state.elapsedTime = 0;
     state.wave = startWave;
+    state.trainingObj = 0;
     state.shield = state.maxShield;
     state.password = '';
     state.maxEntropySeen = 0;
@@ -536,10 +576,21 @@
       state.flashColor = COLORS.emerald;
       state.shake = 12;
       state.shield = Math.min(state.maxShield, state.shield + 20);
-      state.mode = 'WAVE_CLEAR';
-      state.waveTimer = 2.1;
-      spawnFloatingText(state.coreX, state.coreY - 96, `ALL RULES MET! +${bonus}`, COLORS.emerald, 22);
-      audio.waveClear();
+
+      // Advance Level 1 sub-objectives before moving to Layer 02
+      if (state.wave === 0 && state.trainingObj < TRAINING_OBJECTIVES.length - 1) {
+        const doneNum = state.trainingObj + 1;
+        state.trainingObj += 1;
+        state.password = '';
+        state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
+        spawnFloatingText(state.coreX, state.coreY - 96, `OBJECTIVE ${doneNum}/3 COMPLETE! +${bonus}`, COLORS.emerald, 20);
+        audio.waveClear();
+      } else {
+        state.mode = 'WAVE_CLEAR';
+        state.waveTimer = 2.1;
+        spawnFloatingText(state.coreX, state.coreY - 96, `ALL RULES MET! +${bonus}`, COLORS.emerald, 22);
+        audio.waveClear();
+      }
     } else {
       // Prevent invalid password submission and show what is missing
       audio.error();
