@@ -234,6 +234,7 @@
   const state = {
     mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | PLAYING | WAVE_CLEAR | GAME_OVER
     time: 0,
+    elapsedTime: 0,
     score: 0,
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
     wave: 0,
@@ -409,6 +410,7 @@
     audio.unlock();
     state.mode = 'PLAYING';
     state.score = 0;
+    state.elapsedTime = 0;
     state.wave = startWave;
     state.shield = state.maxShield;
     state.password = '';
@@ -754,6 +756,7 @@
 
     if (state.mode !== 'PLAYING') return;
 
+    state.elapsedTime += dt;
     const spec = getWaveSpec(state.wave);
 
     // Spawn tokens
@@ -1077,33 +1080,142 @@
   function drawHUD(analysis) {
     const spec = getWaveSpec(state.wave);
 
-    // Top bar
-    drawPanel(24, 18, 1232, 54, 'rgba(0, 240, 255, 0.35)', 'rgba(4, 12, 26, 0.85)', 8);
-    ctx.textAlign = 'left';
+    // Format mission timer MM:SS
+    const totalSec = Math.floor(state.elapsedTime);
+    const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+    const timerStr = `${mins}:${secs}`;
+
+    // Compute overall layer progress (rules met + entropy ratio)
+    const specChecks = [
+      analysis.len >= spec.minLen,
+      !spec.needLower || analysis.hasLower,
+      !spec.needUpper || analysis.hasUpper,
+      !spec.needDigit || analysis.hasDigit,
+      !spec.needSymbol || analysis.hasSymbol,
+      analysis.entropy >= spec.targetEntropy,
+    ];
+    const metCount = specChecks.filter(Boolean).length;
+    const progressRatio = Math.min(1, metCount / specChecks.length);
+    const progressPct = Math.round(progressRatio * 100);
+    const eRatio = Math.min(1, analysis.entropy / spec.targetEntropy);
+
+    // --- TOP HUD BAR (Score | Level | Timer | Password Strength | Progress) ---
+    drawPanel(20, 14, 1240, 68, 'rgba(0, 240, 255, 0.5)', 'rgba(4, 12, 26, 0.9)', 10);
+
+    const drawHudDivider = (dx) => {
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(dx, 26);
+      ctx.lineTo(dx, 70);
+      ctx.stroke();
+    };
+
     ctx.textBaseline = 'middle';
-    ctx.font = '700 18px "Orbitron", monospace';
-    ctx.fillStyle = COLORS.cyan;
-    ctx.fillText('PASSWORD ARCHITECT', 44, 46);
+    ctx.textAlign = 'left';
 
-    ctx.font = '600 13px "JetBrains Mono", monospace';
+    // 1. SCORE
+    ctx.font = '600 10px "Orbitron", monospace';
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText(spec.name, 330, 46);
+    ctx.fillText('SCORE', 42, 32);
+    ctx.font = '700 20px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText(String(state.score).padStart(6, '0'), 42, 54);
+    drawHudDivider(178);
 
-    ctx.textAlign = 'right';
+    // 2. LEVEL
+    ctx.font = '600 10px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('LEVEL', 198, 32);
+    ctx.font = '700 16px "Orbitron", monospace';
     ctx.fillStyle = COLORS.text;
-    ctx.font = '700 15px "JetBrains Mono", monospace';
-    ctx.fillText(`SCORE ${String(state.score).padStart(6, '0')}`, 990, 46);
-    ctx.fillStyle = COLORS.amber;
-    ctx.fillText(`BEST ${String(state.highScore).padStart(6, '0')}`, 1140, 46);
+    ctx.fillText(`LVL ${String(state.wave + 1).padStart(2, '0')}`, 198, 54);
+    ctx.font = '500 10px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText(spec.name.split('//')[1]?.trim() || 'ACTIVE', 274, 54);
+    drawHudDivider(384);
 
-    drawButton('mute', 1166, 29, 74, 32, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
+    // 3. TIMER
+    ctx.font = '600 10px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('TIMER', 404, 32);
+    ctx.font = '700 20px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.amber;
+    ctx.fillText(timerStr, 404, 54);
+    drawHudDivider(516);
+
+    // 4. PASSWORD STRENGTH
+    ctx.font = '600 10px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('PASSWORD STRENGTH', 536, 32);
+    ctx.font = '700 11px "Orbitron", monospace';
+    ctx.fillStyle = analysis.color;
+    ctx.textAlign = 'right';
+    ctx.fillText(analysis.tier, 796, 32);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = 'rgba(0, 35, 70, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(536, 46, 260, 14, 4);
+    ctx.fill();
+    if (eRatio > 0) {
+      ctx.save();
+      ctx.fillStyle = analysis.color;
+      ctx.shadowColor = analysis.color;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(536, 46, Math.max(8, 260 * eRatio), 14, 4);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(536, 46, 260, 14, 4);
+    ctx.stroke();
+    drawHudDivider(818);
+
+    // 5. PROGRESS
+    ctx.font = '600 10px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('LAYER PROGRESS', 838, 32);
+    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = progressPct === 100 ? COLORS.emerald : COLORS.cyan;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${progressPct}%  (${metCount}/${specChecks.length})`, 1126, 32);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = 'rgba(0, 35, 70, 0.85)';
+    ctx.beginPath();
+    ctx.roundRect(838, 46, 288, 14, 4);
+    ctx.fill();
+    if (progressRatio > 0) {
+      ctx.save();
+      const progColor = progressPct === 100 ? COLORS.emerald : COLORS.blue;
+      ctx.fillStyle = progColor;
+      ctx.shadowColor = progColor;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(838, 46, Math.max(8, 288 * progressRatio), 14, 4);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(838, 46, 288, 14, 4);
+    ctx.stroke();
+
+    // Audio toggle on far right
+    drawButton('mute', 1152, 30, 88, 36, audio.muted ? 'MUTE' : 'SFX', audio.muted ? COLORS.muted : COLORS.cyan);
 
     // Left Panel: Blueprint Requirements
-    drawPanel(24, 92, 238, 286);
+    drawPanel(24, 98, 238, 280);
     ctx.textAlign = 'left';
     ctx.font = '700 13px "Orbitron", monospace';
     ctx.fillStyle = COLORS.cyan;
-    ctx.fillText('SECURITY SPEC', 42, 120);
+    ctx.fillText('SECURITY SPEC', 42, 126);
 
     const rules = [
       { label: `LENGTH >= ${spec.minLen} (${analysis.len})`, ok: analysis.len >= spec.minLen },
@@ -1114,7 +1226,7 @@
       { label: 'SYMBOL    [!@#]', ok: !spec.needSymbol || analysis.hasSymbol, required: spec.needSymbol },
     ];
 
-    let ry = 158;
+    let ry = 164;
     ctx.font = '600 12px "JetBrains Mono", monospace';
     for (const r of rules) {
       ctx.fillStyle = r.required === false ? COLORS.muted : r.ok ? COLORS.emerald : COLORS.danger;
@@ -1124,41 +1236,35 @@
       ry += 32;
     }
 
-    // Right Panel: Shield & Strength Meter
-    drawPanel(1018, 92, 238, 286);
+    // Right Panel: Shield & Vault Status
+    drawPanel(1018, 98, 238, 280);
     ctx.font = '700 13px "Orbitron", monospace';
     ctx.fillStyle = COLORS.cyan;
     ctx.textAlign = 'left';
-    ctx.fillText('VAULT STATUS', 1036, 120);
+    ctx.fillText('VAULT STATUS', 1036, 126);
 
     // Shield bar
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText(`SHIELD INTEGRITY: ${Math.round(state.shield)}%`, 1036, 152);
+    ctx.fillText(`SHIELD INTEGRITY: ${Math.round(state.shield)}%`, 1036, 158);
     ctx.fillStyle = 'rgba(0, 40, 80, 0.7)';
-    ctx.fillRect(1036, 166, 202, 16);
+    ctx.fillRect(1036, 172, 202, 16);
     const shieldColor = state.shield > 55 ? COLORS.cyan : state.shield > 25 ? COLORS.amber : COLORS.danger;
     ctx.fillStyle = shieldColor;
-    ctx.fillRect(1036, 166, 202 * (state.shield / state.maxShield), 16);
+    ctx.fillRect(1036, 172, 202 * (state.shield / state.maxShield), 16);
 
-    // Entropy bar
-    const eRatio = Math.min(1, analysis.entropy / spec.targetEntropy);
+    // High score readout
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText(`ENTROPY: ${analysis.entropy} / ${spec.targetEntropy} BITS`, 1036, 214);
-    ctx.fillStyle = 'rgba(0, 40, 80, 0.7)';
-    ctx.fillRect(1036, 228, 202, 16);
+    ctx.fillText(`HIGH SCORE: ${String(state.highScore).padStart(6, '0')}`, 1036, 218);
     ctx.fillStyle = analysis.color;
-    ctx.fillRect(1036, 228, 202 * eRatio, 16);
-
-    ctx.font = '700 13px "Orbitron", monospace';
-    ctx.fillStyle = analysis.color;
-    ctx.fillText(`TIER: ${analysis.tier}`, 1036, 274);
+    ctx.font = '700 12px "Orbitron", monospace';
+    ctx.fillText(`ENTROPY: ${analysis.entropy} / ${spec.targetEntropy}b`, 1036, 250);
 
     ctx.font = '400 11px "JetBrains Mono", monospace';
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText('• Type keys or click tokens', 1036, 310);
-    ctx.fillText('• Click red threats to zap', 1036, 330);
-    ctx.fillText('• ENTER/SPACE to deploy', 1036, 350);
+    ctx.fillText('• Type keys or click tokens', 1036, 294);
+    ctx.fillText('• Click red threats to zap', 1036, 316);
+    ctx.fillText('• ENTER/SPACE to deploy', 1036, 338);
 
     // Bottom Panel: Interactive Password Console
     drawPanel(200, 548, 880, 140, analysis.color);
