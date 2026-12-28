@@ -280,9 +280,10 @@
 
   // --- Game state ---
   const state = {
-    mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | LEVEL1_COMPLETE | PLAYING | WAVE_CLEAR | GAME_OVER
+    mode: 'TITLE', // TITLE | INSTRUCTIONS | LEVEL_SELECT | LEVEL1_COMPLETE | LEVEL2_INTRO | PLAYING | WAVE_CLEAR | GAME_OVER
     time: 0,
     elapsedTime: 0,
+    levelTimer: 90,
     l1CompleteAnim: 0,
     score: 0,
     highScore: Number(localStorage.getItem('pa_highscore') || 0),
@@ -615,13 +616,22 @@
 
   function continueToLevel2() {
     audio.unlock();
-    state.mode = 'PLAYING';
+    state.mode = 'LEVEL2_INTRO';
     state.wave = 1;
     state.password = '';
     state.objMistakes = 0;
+    state.levelTimer = 90;
     state.prevChecks = { len: false, upper: false, lower: false, digit: false, symbol: false };
     state.tokens = [];
     state.threats = [];
+    audio.key();
+  }
+
+  function launchLevel2() {
+    audio.unlock();
+    state.mode = 'PLAYING';
+    state.wave = 1;
+    state.levelTimer = 90;
     state.spawnTimer = 1.1;
     for (let i = 0; i < 4; i++) spawnToken();
     spawnShockwave(state.coreX, state.coreY, 320, COLORS.cyan, 4);
@@ -648,6 +658,14 @@
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         continueToLevel2();
+      }
+      return;
+    }
+
+    if (state.mode === 'LEVEL2_INTRO') {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        launchLevel2();
       }
       return;
     }
@@ -729,6 +747,8 @@
           state.mode = 'TITLE';
         } else if (id === 'continue_l2') {
           continueToLevel2();
+        } else if (id === 'launch_l2') {
+          launchLevel2();
         } else if (id.startsWith('level_')) {
           const idx = Number(id.replace('level_', ''));
           startGame(idx);
@@ -870,6 +890,16 @@
 
     state.elapsedTime += dt;
     const spec = getWaveSpec(state.wave);
+
+    // Countdown timer for advanced levels (Level 2+)
+    if (!spec.training) {
+      state.levelTimer = Math.max(0, state.levelTimer - dt);
+      if (state.levelTimer <= 0) {
+        state.mode = 'GAME_OVER';
+        audio.hit();
+        return;
+      }
+    }
 
     // Spawn tokens
     state.tokenTimer -= dt;
@@ -1194,8 +1224,8 @@
   function drawHUD(analysis) {
     const spec = getWaveSpec(state.wave);
 
-    // Format mission timer MM:SS
-    const totalSec = Math.floor(state.elapsedTime);
+    // Format timer: ∞ FREE in training, MM:SS countdown on Level 2+
+    const totalSec = Math.ceil(spec.training ? 0 : state.levelTimer);
     const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
     const secs = String(totalSec % 60).padStart(2, '0');
     const timerStr = `${mins}:${secs}`;
@@ -1253,9 +1283,9 @@
     // 3. TIMER
     ctx.font = '600 10px "Orbitron", monospace';
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText('TIMER', 404, 32);
+    ctx.fillText(spec.training ? 'TIMER' : 'COUNTDOWN', 404, 32);
     ctx.font = '700 17px "JetBrains Mono", monospace';
-    ctx.fillStyle = spec.training ? COLORS.emerald : COLORS.amber;
+    ctx.fillStyle = spec.training ? COLORS.emerald : state.levelTimer <= 15 ? COLORS.danger : COLORS.amber;
     ctx.fillText(spec.training ? '∞ FREE' : timerStr, 404, 54);
     drawHudDivider(516);
 
@@ -1732,6 +1762,50 @@
     ctx.restore();
   }
 
+  function drawLevel2IntroOverlay() {
+    ctx.fillStyle = 'rgba(2, 7, 16, 0.78)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    drawPanel(270, 124, 740, 472, COLORS.amber, 'rgba(10, 14, 28, 0.94)', 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = COLORS.amber;
+    ctx.fillText('⚠ ADVANCED CHALLENGE UNLOCKED', BASE_W / 2, 166);
+
+    ctx.font = '900 32px "Orbitron", monospace';
+    ctx.fillStyle = COLORS.cyan;
+    ctx.shadowColor = COLORS.cyan;
+    ctx.shadowBlur = 18;
+    ctx.fillText('LEVEL 2 // PERIMETER', BASE_W / 2, 212);
+    ctx.shadowBlur = 0;
+
+    const briefings = [
+      { title: 'COUNTDOWN TIMER (90s)', desc: 'You now have 90 seconds to build and deploy a valid password.', color: COLORS.amber },
+      { title: 'MOVING THREAT OBSTACLES', desc: 'Red & magenta threat packets approach the core. Click them to zap!', color: COLORS.danger },
+      { title: 'STRICTER PASSWORD SPEC', desc: 'Requires 8+ chars, Uppercase, Lowercase, Number, Symbol & 44b entropy.', color: COLORS.emerald },
+    ];
+
+    ctx.textAlign = 'left';
+    let by = 276;
+    for (const b of briefings) {
+      ctx.fillStyle = 'rgba(0, 20, 44, 0.75)';
+      ctx.beginPath();
+      ctx.roundRect(330, by - 18, 620, 58, 8);
+      ctx.fill();
+      ctx.font = '700 14px "Orbitron", monospace';
+      ctx.fillStyle = b.color;
+      ctx.fillText(`• ${b.title}`, 350, by + 2);
+      ctx.font = '400 13px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#d4ebff';
+      ctx.fillText(b.desc, 350, by + 24);
+      by += 74;
+    }
+
+    drawButton('launch_l2', 465, 506, 350, 54, 'START LEVEL 2 →', COLORS.cyan, false);
+  }
+
   function drawWaveClearOverlay() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1815,6 +1889,7 @@
 
     if (state.mode === 'WAVE_CLEAR') drawWaveClearOverlay();
     if (state.mode === 'LEVEL1_COMPLETE') drawLevel1CompleteOverlay();
+    if (state.mode === 'LEVEL2_INTRO') drawLevel2IntroOverlay();
     if (state.mode === 'TITLE') drawTitleOverlay();
     if (state.mode === 'INSTRUCTIONS') drawInstructionsOverlay();
     if (state.mode === 'LEVEL_SELECT') drawLevelSelectOverlay();
